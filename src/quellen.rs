@@ -1,3 +1,4 @@
+mod platten;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -145,23 +146,6 @@ impl Datei {
                 d.info.revision_id = feld("revisionId");
                 d.info.snapshot = feld("snapshotHash");
                 let house = &kopf["book"]["house"];
-                let datum = &house["datum"];
-                let ground = datum["ground"].as_u64().unwrap_or(0) as usize;
-                let z = |ix: usize| -> Option<f64> {
-                    let mut h = datum["offset"].as_f64().unwrap_or(0.);
-                    if ground > 511 {
-                        return None;
-                    }
-                    for j in ix.min(ground)..ix.max(ground) {
-                        let levels = &house["levels"];
-                        let plate = &levels[j + 1]["plate"];
-                        let dz = levels[j]["clear"].as_f64()?
-                            + plate["slab"].as_f64()?
-                            + plate["finish"].as_f64()?;
-                        h += if ix >= ground { dz } else { -dz }
-                    }
-                    Some(h)
-                };
                 let sill: BTreeMap<_, _> = bild
                     .rows
                     .iter()
@@ -184,6 +168,7 @@ impl Datei {
                 d.info.revision = plan.bezug.revision;
                 d.info.intern = plan.bezug.digest;
                 d.info.einheit = "m".into();
+                let z = platten::elevations(house, plan.ebenen.len());
                 let mut cuts: BTreeMap<String, Vec<Vec<P>>> = BTreeMap::new();
                 let walls: BTreeMap<_, _> = plan
                     .teile
@@ -192,7 +177,7 @@ impl Datei {
                     .map(|t| (t.token.clone(), t.dicke))
                     .collect();
                 for t in plan.teile {
-                    let floor = z(t.geschoss);
+                    let floor = z[t.geschoss];
                     let basis = floor.unwrap_or(0.);
                     let a = [t.a.x, -t.a.y, basis];
                     let b = [t.b.x, -t.b.y, basis];
@@ -276,6 +261,7 @@ impl Datei {
                         d.warn.push(format!("{k} · Öffnung nicht abgezogen"))
                     }
                 }
+                platten::read(&mut d, &kopf, &plan.ebenen, &z)?;
             }
             "ifc" if !pdf => {
                 let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;

@@ -248,6 +248,102 @@ mod tests {
     use rusqlite::params;
     use std::{fs, sync::atomic::AtomicBool};
     #[test]
+    fn platten_und_dach_aus_format_zwei() {
+        use crate::quellen::Datei;
+        use serde_json::json;
+        let file = std::env::temp_dir().join(format!(
+            "view-plate-{}-{:?}.kplan",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        assert!(!file.exists());
+        let outline = json!([{"x":0,"y":0},{"x":8,"y":0},{"x":8,"y":4},{"x":0,"y":4}]);
+        let plate = json!({"outline":outline,"slab":0.22,"finish":0.1,"screed":0.06,"top":0.01});
+        let mut header = json!({
+           "book":{"meta":{"project":"Leseprobe","uid":"LOCAL-SLAB","revision":"D"},
+            "house":{"active":1,"datum":{"ground":1,"offset":0.4,"names":{"1":"Halle"}},
+            "levels":[{"clear":2.5,"plate":plate},{"clear":3.0,"plate":plate},{"clear":2.7,"plate":plate}],
+            "roof":{"outline":[{"x":0,"y":0},{"x":9,"y":0},{"x":9,"y":3},{"x":6,"y":3},{"x":6,"y":5},{"x":0,"y":5}],"slab":0.2,"finish":0,"top":0,"screed":0},
+            "stairs":[{"lower":0,"start":{"x":1,"y":2},"end":{"x":5,"y":2},"width":1.0,"rises":17,"covered":4,"margin":0.05}]}},
+           "levels":[[],[],[]],"other":[{"slot":"roof","kind":"ROOF","token":"roof"},{"slot":"roof-slab","kind":"SLAB","token":"roof-slab"}]});
+        for i in 0..3 {
+            for (slot, kind) in [
+                ("storey", "BUILDINGSTOREY"),
+                ("slab", "SLAB"),
+                ("floor", "COVERING"),
+            ] {
+                header["other"].as_array_mut().unwrap().push(json!({"slot":format!("{slot}/{i}"),"kind":kind,"token":format!("{slot}/{}",i+4)}));
+            }
+        }
+        let db = Connection::open(&file).unwrap();
+        db.pragma_update(None, "application_id", APP).unwrap();
+        db.pragma_update(None, "user_version", VERSION).unwrap();
+        for stmt in SCHEMA {
+            db.execute_batch(stmt).unwrap()
+        }
+        let save = |number, parent: &str, h: &serde_json::Value| {
+            let img = Image {
+                project: serde_json::to_vec(h).unwrap(),
+                rows: BTreeMap::new(),
+            };
+            let content = img.content();
+            let id = digest(number, parent, &content, 0, 0, 0);
+            db.execute(
+                "INSERT OR REPLACE INTO project VALUES(1,?1)",
+                params![img.project],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO revisions VALUES(?1,?2,?3,?4,0,0,0)",
+                params![number, parent, content, id],
+            )
+            .unwrap();
+            id
+        };
+        let first = save(1, "", &header);
+        let a = Datei::lesen(file.clone(), false).unwrap();
+        assert!(a.warn.is_empty(), "{:?}", a.warn);
+        assert_eq!(a.obj.len(), 7);
+        let slab = &a.obj["slab/5"];
+        assert_eq!(slab.ebene, "Halle");
+        assert_eq!(slab.eigenschaften["Geschosskennung"], "storey/5");
+        assert_eq!(slab.eigenschaften["Nettofläche"], "28.7000 m²");
+        assert_eq!(a.obj["floor/5"].kanten.len(), 24);
+        assert_eq!(a.obj["slab/4"].eigenschaften["Unterkante"], "-2.7400 m");
+        assert_eq!(a.obj["roof-slab"].eigenschaften["Unterkante"], "6.4200 m");
+        assert_eq!(
+            a.obj["roof-slab"].eigenschaften["Nettofläche"],
+            "39.0000 m²"
+        );
+        let top_area: f64 = slab
+            .flaechen
+            .iter()
+            .filter(|f| f.iter().all(|p| (p[2] - 0.3).abs() < 1e-8))
+            .map(|[a, b, c]| {
+                ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.
+            })
+            .sum();
+        assert!((top_area - 28.7).abs() < 1e-8);
+        header["book"]["house"]["roof"]["slab"] = json!(0.25);
+        let second = save(2, &first, &header);
+        let before = fs::read(&file).unwrap();
+        let b = Datei::lesen(file.clone(), false).unwrap();
+        assert_eq!(a.info.intern, first);
+        assert_eq!(b.info.intern, second);
+        assert_eq!(b.info.revision, "D · Stand 2");
+        assert_ne!(a.obj["roof-slab"], b.obj["roof-slab"]);
+        assert_eq!(slab, &b.obj["slab/5"]);
+        assert_eq!(fs::read(&file).unwrap(), before);
+        header["other"][1]["token"] = json!("roof");
+        save(3, &second, &header);
+        assert!(Datei::lesen(file.clone(), false)
+            .err()
+            .unwrap()
+            .contains("kollidiert"));
+        drop(db);
+        fs::remove_file(file).unwrap();
+    }
+    #[test]
     fn echtes_format_nur_lesen() {
         // Minimale Formatprobe. Keine Kopie einer Kundendatei.
         let root = std::env::temp_dir().join(format!(

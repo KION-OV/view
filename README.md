@@ -4,6 +4,12 @@
 
 [VIEW im Browser einrichten](docs/Online.md) · Zieladresse `https://view.kionov.com/` · Persönliche Anmeldung, CDE-Ansichten und Widerruf.
 
+## PLAN-Platten in Desktop und Browser
+
+VIEW liest im Format 2 die Kontur jeder Tragplatte und des Bodenaufbaus sowie die eigene Dachkontur. Die Oberkante des Bodenaufbaus ist der Fertigfußboden. Von der Bezugsebene aus verbindet die lichte Höhe unten plus Tragplatte und Aufbau oben die Geschosse. Die Dachplatte beginnt über der lichten Höhe des letzten Geschosses. Achsparallele Treppen schneiden das darüberliegende Plattenpaar aus. Treppenläufe selbst werden hier nicht modelliert.
+
+Geschoss, Schicht und Dach verwenden die dauerhaften PLAN-Kennungen aus dem Register im Projektkopf. Die Referenz auf Revision und Prüfwert bleibt bei der jeweiligen Quelldatei. Damit lässt sich eine geänderte Platte vergleichen, ohne andere Platten allein wegen des neuen Stands als geändert zu markieren. Die Eigenschaften zeigen Dicke, Höhen und Nettofläche. Bei fehlender Kennung oder unvollständiger Geometrie nennt der Importbericht die Lücke. Doppelte Kennungen verhindern die Zuordnung. Ältere Dateien ohne Gebäudekopf behalten ihre Zeichnung.
+
 ## Desktop
 
 Zwei lokale Modellstände vergleichen, Kanten messen und einen ergänzenden PDF-Plan kalibrieren. Die Anwendung startet unter **Modelle und Pläne**.

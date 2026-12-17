@@ -112,6 +112,9 @@ fn vergleich(a: &Objekt, b: &Objekt) -> String {
         (Some(x), Some(y)) => format!("{x:.3} → {y:.3} m ({:+.3} m)", y - x),
         _ => "offen".into(),
     };
+    if a.art == b.art && matches!(a.art.as_str(), "Dachplatte" | "Tragplatte" | "Bodenaufbau") {
+        return format!("{} · Dicke {}", a.art, pair(a.hoehe, b.hoehe));
+    }
     let area = match (a.breite, a.hoehe, b.breite, b.hoehe) {
         (Some(w), Some(h), Some(x), Some(y)) => format!("{:+.2} m²", x * y - w * h),
         _ => "offen".into(),
