@@ -75,6 +75,16 @@ Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, de
 
 Internes KIONOV-Projekt. Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
 
+## Freigegebene PLAN-Ausgaben über CDE öffnen
+
+1. Im Bereich **Modelle und Pläne** den Abschnitt **CDE · Freigegebene Ausgaben und Verweise** öffnen. Eigene Dienstadresse und persönlichen Schlüssel eintragen. Der lokale Standard ist `http://127.0.0.1:8971`. Für entfernte Dienste HTTPS verwenden. Der Client braucht curl und die persönliche Schlüsselschnittstelle des Projektdienstes.
+2. **Projekte abrufen**, Projekt und Zweck wählen, anschließend **Register lesen**. Ein aus CDE heruntergeladener **VIEW-Beleg** lässt sich dem Eintrag zuordnen. Original und Beleg werden beim Abruf geprüft.
+3. Eine ältere Freigabe bei vorhandener Leseberechtigung als A öffnen. Den aktuell gültigen Stand als B und bei Bedarf den aktuellen PDF-Plan ergänzen. Unter **Quellen** stehen Plan, Revision, PLAN-Bezug und Prüfwerte. **Rechte und Stand prüfen** aktualisiert die Anzeige.
+4. Zum Weitergeben den Blick einstellen, Notiz und Maße prüfen und den genauen CDE-Anzeigenamen der Zielperson eintragen. **Verweis lokal ausgeben** erzeugt eine neue JSON-Datei. Sie enthält nur den aktuellen Blick, seine Angaben und die Quellenverweise. Die Datei enthält weder Zugangsschlüssel noch Originale. Die verantwortliche Person entscheidet getrennt über eine Weitergabe.
+5. Die Zielperson trägt die ihr bekannte Dienstadresse und ihren eigenen Schlüssel ein und wählt **Verweis mit eigenem Zugang öffnen**. VIEW prüft Anzeigename und Zugriffsrechte, lädt die referenzierten Originale erneut und öffnet die Ansicht erst nach vollständiger Prüfung.
+
+Die Verweisdatei ist lesbarer Klartext. Notizen und Maße können vertraulich sein. Der Abgleich des Anzeigenamens dient der Zuordnung. Zugriffsrechte vergibt ausschließlich CDE. Für gemischte lokale und CDE-Quellen die normale Ansicht sichern und die Quellen beim Wiederöffnen einzeln zuordnen.
+
 ## Direkt öffnen
 
 ```sh

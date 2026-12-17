@@ -1,5 +1,6 @@
 mod arbeit;
 mod astra;
+mod cde;
 mod szene;
 use crate::quellen::*;
 use eframe::egui::*;
@@ -139,11 +140,14 @@ fn schreiben(p: &Path, v: &Value) -> R<()> {
     Ok(())
 }
 enum Import {
+    Cde(cde::Antwort),
+    Kontrolle(R<[String; 3]>),
     Quelle(usize, Datei),
     Bild(usize, u8, ColorImage),
 }
 #[derive(Default)]
 pub struct View {
+    cde: cde::Cde,
     queue: std::collections::VecDeque<(usize, PathBuf)>,
     erwartet: Option<[Option<Quelle>; 3]>,
     szene: szene::Szene,
@@ -180,6 +184,9 @@ impl View {
         self.queue = files.into()
     }
     pub fn suche(&self, q: &str) -> Vec<(usize, String)> {
+        if self.cde.gesperrt {
+            return vec![];
+        }
         self.daten[..2]
             .iter()
             .flatten()
@@ -300,6 +307,7 @@ impl View {
         self.bild = None;
     }
     fn setze(&mut self, i: usize, d: Datei) {
+        self.cde.aktualisieren();
         if self.daten[i].is_none() && self.belegt() {
             let dirty = self.offen();
             let old = self.gesichert.clone();
@@ -355,6 +363,10 @@ impl View {
         });
     }
     pub fn laden(&mut self, c: &Context, i: usize, p: PathBuf) {
+        if self.cde.gesperrt {
+            self.info = "CDE-Zugang prüfen oder abmelden.".into();
+            return;
+        }
         if self.laden.is_some() || self.wechsel.is_some() {
             self.info = "Bitte zuerst den laufenden Import abschließen.".into();
             return;
@@ -367,6 +379,7 @@ impl View {
         }
     }
     fn aktuell(&self) -> R<()> {
+        self.rechte()?;
         for d in self.daten.iter().flatten() {
             d.aktuell()?
         }
@@ -380,6 +393,12 @@ impl View {
             if self.offen() {
                 return Err("Bitte die Ansicht zuerst sichern oder zurücksetzen.".into());
             }
+            if v.get("empfaenger").is_some() {
+                return Err(
+                    "Adressierte Verweise über CDE → Verweis mit eigenem Zugang öffnen laden."
+                        .into(),
+                );
+            }
             let mut pkt: Paket = serde_json::from_value(
                 v.get("result")
                     .and_then(|r| r.get("payload"))
@@ -392,7 +411,7 @@ impl View {
             }
             for (slot, file) in pkt.quellen.iter_mut().zip(self.daten.iter()) {
                 if let (Some(q), Some(d)) = (slot, file) {
-                    if q.hash == d.info.hash && q.format != "kplan" {
+                    if q.hash == d.info.hash && q.format != "kplan" && q.cde.is_none() {
                         q.revision = d.info.revision.clone()
                     }
                 }
@@ -525,7 +544,21 @@ impl View {
         };
         self.laden = None;
         match r {
+            Ok(Import::Cde(a)) => self.antwort(a),
+            Ok(Import::Kontrolle(Ok(status))) => self.antwort(cde::Antwort::Status(status)),
+            Ok(Import::Kontrolle(Err(e))) => {
+                self.info = e;
+                self.cde.gesperrt = true;
+                self.bild = None;
+                self.szene = Default::default()
+            }
             Ok(Import::Quelle(i, d)) => {
+                if !self.passt(&d, i) {
+                    self.info =
+                        "Dienst, CDE-Projekt, PLAN-Projekt oder Zweck passen nicht zusammen."
+                            .into();
+                    return;
+                }
                 if i < 2
                     && self.daten[1 - i].as_ref().is_some_and(|a| {
                         a.info.format != d.info.format
@@ -586,6 +619,14 @@ impl View {
             }
         }
         ui.heading("Modelle und Pläne");
+        self.cde_ui(ui);
+        if self.cde.gesperrt {
+            ui.label(&self.info);
+            if self.laden.is_some() {
+                ui.spinner();
+            }
+            return;
+        }
         let leer = !self.belegt();
         egui_ablage(ui, leer, |ui| {
             if self.modell().is_some_and(|d| d.info.format == "kplan")
@@ -654,7 +695,7 @@ impl View {
         if self.laden.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                if ui.button("Import abbrechen").clicked() {
+                if !self.cde.prueft() && ui.button("Import abbrechen").clicked() {
                     self.laden = None;
                     self.queue.clear();
                     self.fehlerbild = true
@@ -737,6 +778,16 @@ impl View {
                             }
                             if !d.info.revision_id.is_empty() {
                                 ui.label(format!("Revision {}", d.info.revision_id));
+                            }
+                            if let Some(v) = &d.info.cde {
+                                ui.label(format!(
+                                    "{} · Projekt {} · Blatt {} · Revision {} · {}",
+                                    v.dienst, v.projekt, v.plan, v.revision, v.link
+                                ));
+                                ui.label(format!(
+                                    "PLAN {} · {} · {}",
+                                    v.quelle.projekt_id, v.quelle.revision, v.quelle.digest
+                                ));
                             }
                             if let Some(pt) = d.punkte.get(self.filter.trim()) {
                                 if let Some([e, n, h, x, y, s]) = d.info.karte {
@@ -1034,6 +1085,10 @@ impl View {
         });
     }
     pub fn details(&mut self, ui: &mut Ui) {
+        if self.cde.gesperrt {
+            ui.label("CDE-Zugang gesperrt");
+            return;
+        }
         let alt = self.b.clone();
         ui.heading("Auswahl");
         self.angaben(ui);

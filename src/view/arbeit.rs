@@ -8,7 +8,9 @@ impl View {
             .modell()
             .filter(|d| d.info.format == "kplan")
             .ok_or("Bitte KPLAN öffnen.")?;
-        let neu = Datei::lesen(d.pfad.clone(), false)?;
+        self.rechte()?;
+        let mut neu = Datei::lesen(d.pfad.clone(), false)?;
+        neu.info.cde = d.info.cde.clone();
         if neu.info != d.info {
             return Err("PLAN-Quelle geändert. Stand neu öffnen.".into());
         }

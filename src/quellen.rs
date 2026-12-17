@@ -57,6 +57,8 @@ impl PartialEq for Objekt {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Quelle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cde: Option<Verweis>,
     #[serde(default)]
     pub karte: Option<[f64; 6]>,
     #[serde(default)]
@@ -74,8 +76,29 @@ pub struct Quelle {
     pub verschiebung: P,
     pub seiten: usize,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Verweis {
+    pub dienst: String,
+    pub projekt: usize,
+    pub zweck: usize,
+    pub blatt: usize,
+    pub j: usize,
+    pub link: String,
+    pub plan: String,
+    pub revision: String,
+    pub datei: String,
+    pub hash: String,
+    pub quelle: crate::plan::Bezug,
+}
+pub struct Temp(pub PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 #[derive(Default)]
 pub struct Datei {
+    pub temp: Option<Temp>,
     pub punkte: BTreeMap<String, P>,
     pub pfad: PathBuf,
     pub info: Quelle,

@@ -151,6 +151,116 @@ pub(crate) fn prism(rings: Vec<Vec<P>>, delta: P, at: impl Fn(P) -> Option<P>) -
     }
     Some((edges, faces))
 }
+// A representation map is expressed in source units. Apply its origin, then
+// the occurrence operator. Placement and SI conversion belong to the product.
+fn mapped<'a>(
+    t: &Table<'a>,
+    id: &str,
+    place: &str,
+    s: f64,
+    used: &mut std::collections::BTreeSet<&'a str>,
+    depth: usize,
+    budget: &mut usize,
+) -> Option<Mesh> {
+    if depth > 24 {
+        return None;
+    }
+    *budget = budget.checked_sub(1)?;
+    let (kind, v) = t.get(id)?;
+    if *kind != "IFCMAPPEDITEM" {
+        return body(t, id, place, s);
+    }
+    let ("IFCREPRESENTATIONMAP", map) = t.get(v.first()?)? else {
+        return None;
+    };
+    let (op, args) = t.get(v.get(1)?)?;
+    let planar = matches!(
+        *op,
+        "IFCCARTESIANTRANSFORMATIONOPERATOR2D" | "IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM"
+    );
+    if !planar
+        && !matches!(
+            *op,
+            "IFCCARTESIANTRANSFORMATIONOPERATOR3D"
+                | "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM"
+        )
+    {
+        return None;
+    }
+    let axis = |i: usize, default: P| {
+        if args.get(i) == Some(&"$") {
+            Some(default)
+        } else {
+            unit(point(t, args.get(i)?)?)
+        }
+    };
+    let z = if planar {
+        [0., 0., 1.]
+    } else {
+        axis(4, [0., 0., 1.])?
+    };
+    let raw = axis(
+        0,
+        if z[0].abs() > 0.999999 {
+            [0., 1., 0.]
+        } else {
+            [1., 0., 0.]
+        },
+    )?;
+    let mut y = unit(cross(z, raw))?;
+    let x = cross(y, z);
+    let y_ref = axis(1, y)?;
+    let orientation = y[0] * y_ref[0] + y[1] * y_ref[1] + y[2] * y_ref[2];
+    if orientation.abs() < 1e-10 {
+        return None;
+    }
+    if orientation < 0. {
+        y = y.map(|a| -a)
+    }
+    let shift = point(t, args.get(2)?)?;
+    let factor = |i: usize, default: f64| match args.get(i) {
+        Some(&"$") => Some(default),
+        Some(val) => num(val).filter(|n| *n > 0.),
+        None => None,
+    };
+    let sx = factor(3, 1.)?;
+    let sy = if op.ends_with("NONUNIFORM") {
+        factor(if planar { 4 } else { 5 }, sx)?
+    } else {
+        sx
+    };
+    let sz = if planar {
+        1.
+    } else if op.ends_with("NONUNIFORM") {
+        factor(6, sx)?
+    } else {
+        sx
+    };
+    let apply = |p: P| {
+        let a = transform(t, map[0], p, 0)?;
+        let local = std::array::from_fn(|i| {
+            shift[i] + x[i] * a[0] * sx + y[i] * a[1] * sy + z[i] * a[2] * sz
+        });
+        let result = transform(t, place, local, 0)?.map(|v| v * s);
+        result.iter().all(|v| v.is_finite()).then_some(result)
+    };
+    let rep = *map.get(1)?;
+    let ("IFCSHAPEREPRESENTATION", r) = t.get(rep)? else {
+        return None;
+    };
+    let mut mesh = Mesh::default();
+    for child in refs(r.get(3)?) {
+        let (edges, faces) = mapped(t, child, "$", 1., used, depth + 1, budget)?;
+        for (a, b) in edges {
+            mesh.0.push((apply(a)?, apply(b)?))
+        }
+        for [a, b, c] in faces {
+            mesh.1.push([apply(a)?, apply(b)?, apply(c)?])
+        }
+    }
+    used.insert(rep);
+    Some(mesh)
+}
 fn body(t: &Table, id: &str, place: &str, s: f64) -> Option<Mesh> {
     let (kind, v) = t.get(id)?;
     let world = |p| Some(transform(t, place, p, 0)?.map(|x| x * s));
@@ -205,6 +315,24 @@ fn body(t: &Table, id: &str, place: &str, s: f64) -> Option<Mesh> {
     let (profile, r) = t.get(v.first()?)?;
     let mut loops = vec![];
     match *profile {
+        "IFCCIRCLEPROFILEDEF" | "IFCCIRCLEHOLLOWPROFILEDEF" => {
+            let radius = num(r.get(3)?)?;
+            let circle = |radius: f64| -> Option<Vec<P>> {
+                if radius <= 0. {
+                    return None;
+                }
+                (0..64)
+                    .map(|i| {
+                        let a = i as f64 * std::f64::consts::TAU / 64.;
+                        transform(t, r[2], [radius * a.cos(), radius * a.sin(), 0.], 0)
+                    })
+                    .collect()
+            };
+            loops.push(circle(radius)?);
+            if *profile == "IFCCIRCLEHOLLOWPROFILEDEF" {
+                loops.push(circle(radius - num(r.get(4)?)?)?)
+            }
+        }
         "IFCRECTANGLEPROFILEDEF" => {
             let x = num(r.get(3)?)?;
             let y = num(r.get(4)?)?;
@@ -513,7 +641,8 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                         continue;
                     }
                     for b in refs(r.get(3).unwrap_or(&"$")) {
-                        match body(&t, b, a[5], scale) {
+                        let mut budget = 16384;
+                        match mapped(&t, b, a[5], scale, &mut represented, 0, &mut budget) {
                             Some((edges, faces)) => {
                                 o.kanten.extend(edges);
                                 o.flaechen.extend(faces)
