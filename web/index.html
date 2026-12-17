@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>KIONOV.view · Modellvergleich</title>
+    <link rel="icon" href="/logo.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong><img src="/logo.png" alt="" />KIONOV<span>.view</span></strong>
+      <input
+        type="search"
+        id="search"
+        placeholder="Bauteil oder Kennung suchen    Ctrl K"
+        aria-label="Bauteil suchen"
+      />
+      <button id="undo" title="Rückgängig (Ctrl Z)">↶</button
+      ><button id="redo" title="Wiederholen">↷</button>
+      <button id="save" class="primary">Ansicht sichern</button
+      ><button id="account">Konto</button>
+    </header>
+    <main>
+      <nav>
+        <h2>Projektquellen</h2>
+        <div id="slots"></div>
+        <button id="cde">CDE öffnen</button
+        ><button id="restore">Ansicht laden</button>
+        <h2>Bauteile <span id="count"></span></h2>
+        <select id="diff" aria-label="Änderungen">
+          <option>Alle</option>
+          <option>Geändert</option>
+          <option>Neu</option>
+          <option>Entfallen</option>
+          <option>Gleich</option>
+        </select>
+        <select id="floor" aria-label="Geschoss"></select>
+        <div id="tree"></div>
+      </nav>
+      <section>
+        <div class="bar" id="bar">
+          <button id="left">Quellen</button><button data-mode="A">A</button
+          ><button data-mode="AB">A + B</button><button data-mode="B">B</button
+          ><button data-mode="PDF">PDF</button>
+          <button id="fit">Einpassen</button><button id="top">Grundriss</button
+          ><button id="measure">Messen</button><button id="right">Astra</button>
+        </div>
+        <div id="sheet" hidden>
+          <button id="prev">‹</button><span id="page"></span
+          ><button id="next">›</button><button id="rotate">90° ↻</button
+          ><button id="calibrate">Kalibrieren</button>
+        </div>
+        <div class="stage">
+          <canvas tabindex="0" aria-label="Arbeitsfläche"></canvas>
+          <article id="empty">
+            <svg
+              viewBox="0 0 270 170"
+              width="240"
+              fill="none"
+              stroke="#00788c"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                fill="#d7e8ee"
+                stroke="none"
+                d="M7 111 134 50 263 111 136 170Z"
+              />
+              <path
+                fill="white"
+                d="M29 79 141 26 241 74 129 127Z M29 79V108L129 156 241 103V74L129 127 29 79"
+              />
+              <path fill="#c6e8eb" d="M129 127V156L241 103V74Z" />
+              <path
+                d="M50 89V118M74 101V130M98 112V141M153 116V144M178 104V133M204 92V121M226 81V110M29 55V79M241 50V74M129 103V127"
+                stroke-dasharray="3 3"
+              />
+              <path fill="#ecffff" d="M29 55 141 2 241 50 129 103Z" />
+              <path
+                d="M50 55 141 12 220 50 129 93Z M83 39 162 77 M121 21 200 59 M114 54 151 36 M160 63 184 51"
+              />
+            </svg>
+            <h1>Modellvergleich</h1>
+            <p id="intro">IFC, PLAN oder PDF öffnen</p>
+            <button class="primary" id="open">Datei öffnen</button>
+          </article>
+        </div>
+        <div class="bar" id="cuts">
+          Schnitt <label>X <input type="number" step=".1" /></label
+          ><label>Y <input type="number" step=".1" /></label
+          ><label>Z <input type="number" step=".1" /></label> m<button
+            id="reset"
+          >
+            Zurücksetzen
+          </button>
+        </div>
+      </section>
+      <aside>
+        <h3>Auswahl</h3>
+        <div id="detail"></div>
+        <div>
+          <button id="isolate">Isolieren</button
+          ><button id="hide">Ausblenden</button
+          ><button id="show">Alle zeigen</button
+          ><button id="pair">Zuordnen</button>
+        </div>
+        <h3>✧ Astra</h3>
+        <p id="model"></p>
+        <textarea
+          id="question"
+          placeholder="Was möchtest du prüfen?"
+          aria-label="Frage an Astra"
+        ></textarea>
+        <button id="ask">Vorschau</button
+        ><button id="apply" class="primary" disabled>Übernehmen</button>
+        <p id="proposal"></p>
+        <details>
+          <summary>Quellen und Warnungen</summary>
+          <pre id="report"></pre>
+        </details>
+      </aside>
+    </main>
+    <footer>
+      <b id="state">VIEW</b
+      ><span role="status" id="status">Arbeitsplatz wird geöffnet …</span>
+    </footer>
+    <dialog id="dialog">
+      <button id="close" aria-label="Schließen">×</button>
+      <div id="content"></div>
+    </dialog>
+    <input id="file" type="file" hidden />
+  </body>
+</html>

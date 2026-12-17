@@ -1,0 +1,178 @@
+// Run with Playwright available on NODE_PATH and VIEW_BIN set to the built reader.
+// All browser traffic goes to the isolated loopback gateway fixture below.
+const { chromium } = require("playwright");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs"),
+  http = require("node:http"),
+  path = require("node:path");
+const { createHash } = require("node:crypto"),
+  assert = require("node:assert/strict");
+const { once } = require("node:events");
+const person = (n) => String(n).repeat(64);
+const a = fs.readFileSync(path.join(__dirname, "compare.ifc"), "utf8");
+const models = [a, a.replaceAll("1.2", "1.5")];
+const rev = models.map((s, i) => ({
+  id: i + 1,
+  label: "P" + i,
+  datei: i + ".ifc",
+  hash: "sha256:" + createHash("sha256").update(s).digest("hex"),
+  quelle: {
+    projekt_id: "test",
+    revision: "P" + i,
+    digest: person(i),
+    beispiel: false,
+  },
+  entscheidungen: [{ aktion: "Freigeben", zweck: 0, rev: i + 1 }],
+}));
+const gate = http.createServer(async (req, res) => {
+  const parts = [];
+  for await (const p of req) parts.push(p);
+  const q = JSON.parse(Buffer.concat(parts)),
+    r = rev[q.j - 1];
+  const result =
+    req.url === "/session"
+      ? { person: req.headers.cookie }
+      : q.op === "liste"
+        ? { projekte: [[1, "Test"]] }
+        : q.op === "sicht"
+          ? { id: 1, blaetter: [{ id: 1, nr: "W", gilt: 2, rev }] }
+          : {
+              datei: r.datei,
+              revision: r.label,
+              plan: "W",
+              quelle: r.quelle,
+              hash: r.hash,
+              bytes: Buffer.from(models[q.j - 1]).toString("hex"),
+            };
+  res.end(JSON.stringify(result));
+});
+async function test() {
+  const dir = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "view-test-"),
+  );
+  gate.listen(0, "127.0.0.1");
+  await once(gate, "listening");
+  const server = spawn(
+    process.execPath,
+    [path.join(__dirname, "../server.mjs")],
+    {
+      env: {
+        ...process.env,
+        VIEW_PORT: "18980",
+        VIEW_LOCAL: "0",
+        VIEW_GATE_PORT: String(gate.address().port),
+        VIEW_DATA: dir,
+        VIEW_SHARERS: "1:" + person(1),
+      },
+    },
+  );
+  let browser;
+  try {
+    await Promise.race([
+      once(server.stdout, "data"),
+      once(server, "exit").then(() => {
+        throw Error("Start fehlgeschlagen");
+      }),
+    ]);
+    browser = await chromium.launch();
+    const errors = [];
+    async function page(n) {
+      const p = await browser.newPage({
+        viewport: { width: 1440, height: 900 },
+      });
+      p.setDefaultTimeout(8000);
+      p.on("pageerror", (e) => errors.push(e.message));
+      await p.route("**/*", async (route) => {
+        const q = route.request();
+        const req = http.request(
+          {
+            hostname: "127.0.0.1",
+            port: 18980,
+            path: new URL(q.url()).pathname + new URL(q.url()).search,
+            method: q.method(),
+            headers: {
+              Host: "view.kionov.com",
+              Origin: "https://view.kionov.com",
+              Cookie: person(n),
+            },
+          },
+          async (res) => {
+            const body = [];
+            for await (const b of res) body.push(b);
+            await route.fulfill({
+              status: res.statusCode,
+              headers: { "content-type": res.headers["content-type"] },
+              body: Buffer.concat(body),
+            });
+          },
+        );
+        req.end(q.postDataBuffer());
+      });
+      await p.goto("http://127.0.0.1:18980/");
+      await p.waitForSelector('#status:has-text("Persönlich")');
+      return p;
+    }
+    const p = await page(1);
+    for (const i of [0, 1]) {
+      await p.click("#cde");
+      await p.locator("#content button").nth(i * 2).click();
+      await p.waitForSelector("#dialog", { state: "hidden" });
+    }
+    await p.keyboard.press("Control+k");
+    await p.keyboard.type("F-21");
+    await p.keyboard.press("Enter");
+    assert.match(await p.innerText("#detail"), /\+0,60 m²/);
+    await p.keyboard.press("Escape");
+    await p.fill("#question", "isoliere F-21");
+    await p.click("#ask");
+    await p.click("#apply");
+    assert.equal(await p.innerText("#count"), "1");
+    await p.click("#undo");
+    assert.equal(await p.innerText("#count"), "2");
+    await p.keyboard.press("Escape");
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
+      [720, 620],
+    ]) {
+      await p.setViewportSize({ width, height });
+      assert(
+        await p.evaluate(
+          () =>
+            document.body.scrollWidth <= innerWidth &&
+            document.querySelector("canvas").clientWidth > 350,
+        ),
+      );
+    }
+    await p.click("#save");
+    await p.fill('input[placeholder="Persönliche Kennung"]', person(2));
+    await p.getByText("Gezielt weitergeben").click();
+    await p.waitForSelector("#dialog", { state: "hidden" });
+    const b = await page(2);
+    await b.click("#account");
+    await b.getByRole("button", { name: "Öffnen", exact: true }).click();
+    await b.waitForSelector('#detail:has-text("+0,60")');
+    await p.click("#account");
+    await p.getByText("Widerrufen").click();
+    await p.waitForSelector("#dialog", { state: "hidden" });
+    await b.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await b.waitForSelector("#empty");
+    assert.equal(await b.innerText("#count"), "0");
+    assert.deepEqual(errors, []);
+    console.log(
+      "OK · A/B, Öffnungsfläche, Suche, Astra-Regel, Rücknahme, drei Breiten, zweiter Zugriff und Widerruf",
+    );
+  } finally {
+    await browser?.close();
+    gate.close();
+    if (server.exitCode === null) {
+      server.kill();
+      await once(server, "exit");
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+test().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

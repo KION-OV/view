@@ -2,6 +2,10 @@
 
 **Plan- und Modellansicht** · Entwicklungsstand 0.1.0
 
+[VIEW im Browser einrichten](docs/Online.md) · Zieladresse `https://view.kionov.com/` · Persönliche Anmeldung, CDE-Ansichten und Widerruf.
+
+## Desktop
+
 Zwei lokale Modellstände vergleichen, Kanten messen und einen ergänzenden PDF-Plan kalibrieren. Die Anwendung startet unter **Modelle und Pläne**.
 
 [Arbeitsablauf](#ausprobieren) · [Produktziel](docs/Produkt.md) · [Websitetext](docs/Website.md) · [Arbeitspakete](docs/Arbeitspakete.md) · [Design](docs/Design.md) · [PLAN und Astra](docs/Anbindung.md)

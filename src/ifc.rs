@@ -432,6 +432,85 @@ pub(crate) fn wall(o: &mut Objekt, cuts: &[Vec<P>]) -> Option<()> {
     })?;
     Some(())
 }
+// Resolve complete products so that a boolean result never overlays its uncut host.
+fn resolve_meshes(d: &mut Datei, s: &str, ids: BTreeMap<String, String>) -> R<()> {
+    use ifc_lite_processing::{process, ProcessingRequest};
+    let model = std::panic::catch_unwind(|| {
+        process(s.as_bytes(), &ProcessingRequest::full_pass(), &mut ())
+    })
+    .map_err(|_| "Fehler beim Auflösen der IFC-Geometrie")?;
+    if let Some(diag) = &model.stats.geometry_diagnostics {
+        if diag.total_csg_failures > 0
+            || diag.silent_no_ops > 0
+            || diag.total_unsupported_items > 0
+            || diag.total_budget_refusals > 0
+        {
+            d.warn.push(format!("IFC-Netze prüfen · {} boolesche Fehler, {} unveränderte Schnitte, {} unbekannte Teile, {} Größenlimits",diag.total_csg_failures,diag.silent_no_ops,diag.total_unsupported_items,diag.total_budget_refusals));
+        }
+    }
+    let world = model.frame.world_mapper();
+    let mut sets = BTreeMap::new();
+    for m in model.meshes {
+        let Some(key) = ids.get(&format!("#{}", m.express_id)) else {
+            continue;
+        };
+        if m.global_id.as_ref().is_some_and(|k| k != key) || m.indices.len() % 3 != 0 {
+            return Err(format!("{key} · Netzbezug ungültig"));
+        }
+        let faces = sets.entry(key).or_insert_with(Vec::new);
+        for tri in m.indices.chunks_exact(3) {
+            let mut face = [[0.; 3]; 3];
+            for (p, &index) in face.iter_mut().zip(tri) {
+                if index as usize >= m.positions.len() / 3 {
+                    return Err("Netzindex ungültig".into());
+                }
+                *p = world(std::array::from_fn(|i| {
+                    m.origin[i] + f64::from(m.positions[index as usize * 3 + i])
+                }));
+                if !p.iter().all(|v| v.is_finite()) {
+                    return Err("Ungültige Weltkoordinate".into());
+                }
+            }
+            faces.push(face);
+        }
+    }
+    for key in ids.values() {
+        let Some(o) = d.obj.get_mut(key) else {
+            continue;
+        };
+        o.flaechen = sets.remove(key).unwrap_or_default();
+        let mut edges = BTreeMap::new();
+        for &[a, b, c] in &o.flaechen {
+            let Some(normal) = unit(cross(
+                std::array::from_fn(|i| b[i] - a[i]),
+                std::array::from_fn(|i| c[i] - a[i]),
+            )) else {
+                continue;
+            };
+            for (mut p, mut q) in [(a, b), (b, c), (c, a)] {
+                if p > q {
+                    std::mem::swap(&mut p, &mut q)
+                }
+                let k = [p, q].map(|v| v.map(|x| (x * 1e6).round() as i64));
+                let (_, n, count, sharp) =
+                    edges.entry(k).or_insert(((p, q), normal, 0usize, false));
+                *count += 1;
+                *sharp |= n.iter().zip(normal).map(|(x, y)| x * y).sum::<f64>().abs() < 0.9999999;
+            }
+        }
+        o.kanten = edges
+            .into_values()
+            .filter_map(|(e, _, count, sharp)| (count != 2 || sharp).then_some(e))
+            .collect();
+        if o.flaechen.is_empty() {
+            d.warn.push(format!(
+                "{key} · Kein auswertbares IFC-Netz für Körper oder Ausschnitt"
+            ))
+        }
+    }
+    Ok(())
+}
+
 pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
     if !s.contains("IFC4") || !s.contains("ISO-10303-21") || !s.contains("END-ISO-10303-21;") {
         return Err("IFC4 STEP erwartet".into());
@@ -472,6 +551,7 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
     let mut props: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
     let mut voids: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut sills = BTreeMap::new();
+    let mut complex = BTreeMap::new();
     let mut represented = std::collections::BTreeSet::new();
     for &(kind, ref a) in t.values() {
         match kind {
@@ -647,6 +727,28 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                                 o.kanten.extend(edges);
                                 o.flaechen.extend(faces)
                             }
+                            None if t.get(b).is_some_and(|v| {
+                                matches!(
+                                    v.0,
+                                    "IFCFACETEDBREP"
+                                        | "IFCFACETEDBREPWITHVOIDS"
+                                        | "IFCADVANCEDBREP"
+                                        | "IFCADVANCEDBREPWITHVOIDS"
+                                        | "IFCBOOLEANRESULT"
+                                        | "IFCBOOLEANCLIPPINGRESULT"
+                                        | "IFCCSGSOLID"
+                                        | "IFCMAPPEDITEM"
+                                        | "IFCEXTRUDEDAREASOLID"
+                                        | "IFCREVOLVEDAREASOLID"
+                                        | "IFCPOLYGONALFACESET"
+                                        | "IFCSHELLBASEDSURFACEMODEL"
+                                        | "IFCFACEBASEDSURFACEMODEL"
+                                        | "IFCSWEPTDISKSOLID"
+                                )
+                            }) =>
+                            {
+                                complex.insert(id.to_string(), key.to_string());
+                            }
                             None => d.warn.push(format!(
                                 "{key} · {b} {} ausgelassen",
                                 t.get(b).map_or("unbekannt", |v| v.0)
@@ -656,7 +758,10 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                 }
             }
         }
-        if o.kanten.is_empty() && kind != "IFCBUILDINGSTOREY" {
+        if o.kanten.is_empty()
+            && !complex.contains_key(id.to_string().as_str())
+            && kind != "IFCBUILDINGSTOREY"
+        {
             d.warn.push(format!("{key} ohne darstellbare Geometrie"))
         }
         d.obj.insert(key.into(), o);
@@ -673,8 +778,11 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
             })
             .collect::<Option<Vec<Vec<P>>>>();
         if rings.and_then(|r| wall(d.obj.get_mut(&k)?, &r)).is_none() {
-            d.warn.push(format!("{k} · Öffnungen nicht abgezogen. Wand oder Aussparungen außerhalb des Rechteckprofils."))
+            complex.insert(host.to_string(), k);
         }
+    }
+    if !complex.is_empty() {
+        resolve_meshes(d, s, complex)?;
     }
     for (id, (k, v)) in &t {
         if *k == "IFCSHAPEREPRESENTATION" && !represented.contains(id) {
@@ -693,6 +801,25 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn boolean_opening_in_project_metres() {
+        let mut d = Datei::default();
+        lesen(&mut d, include_str!("../web/test/compare.ifc")).unwrap();
+        let host = &d.obj["0000000000000000000002"];
+        assert!(host.flaechen.len() > 12, "{:?}", d.warn);
+        // Signed volume of the wall minus the rectangular opening.
+        let volume: f64 = host
+            .flaechen
+            .iter()
+            .map(|&[a, b, c]| a.iter().zip(cross(b, c)).map(|(x, y)| x * y).sum::<f64>() / 6.)
+            .sum();
+        assert!(
+            // Allow 0.01 percent relative error for triangulated CSG intersections.
+            (volume.abs() - 2.88).abs() < 2.88 * 1e-4,
+            "{volume} {:?}",
+            d.warn
+        );
+    }
     #[test]
     fn fensterausschnitt() {
         let block = |x, y, z, w, d, h| {

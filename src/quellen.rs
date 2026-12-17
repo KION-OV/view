@@ -7,7 +7,7 @@ use std::{
 };
 pub type R<T> = Result<T, String>;
 pub type P = [f64; 3];
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Objekt {
     pub name: String,
     pub art: String,
@@ -299,7 +299,7 @@ impl Datei {
         Ok(d)
     }
 }
-fn poppler(name: &str, p: &Path, args: &[&str]) -> R<Vec<u8>> {
+pub(crate) fn poppler(name: &str, p: &Path, args: &[&str]) -> R<Vec<u8>> {
     let mut cmd = Command::new(name);
     #[cfg(windows)]
     {

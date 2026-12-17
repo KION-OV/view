@@ -13,6 +13,7 @@ mod planauftrag;
 mod profil;
 mod quellen;
 mod view;
+mod web;
 
 use eframe::egui;
 use std::{path::PathBuf, sync::atomic::AtomicBool};
@@ -26,6 +27,7 @@ fn main() -> Result<(), String> {
     let mut size = [1440., 900.];
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--web") => return web::worker(args),
             Some("--a" | "--b" | "--pdf" | "--ansicht" | "--auftrag") => {
                 let slot = match a.to_str().unwrap() {
                     "--a" => 0,

@@ -1,0 +1,26 @@
+[Unit]
+Description=KIONOV.view
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=kionov-view
+WorkingDirectory=/opt/kionov-view
+Environment=VIEW_DATA=/var/lib/kionov-view
+Environment=VIEW_BIN=/opt/kionov-view/kionov-view
+EnvironmentFile=-/etc/kionov-view/environment
+ExecStart=/usr/bin/node web/server.mjs
+Restart=on-failure
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+MemoryMax=3G
+TasksMax=80
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

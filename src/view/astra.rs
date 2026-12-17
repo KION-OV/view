@@ -1,9 +1,9 @@
 use super::*;
 use std::io::Write;
 use std::process::{Command, Stdio};
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 #[serde(deny_unknown_fields)]
-struct Tool {
+pub(crate) struct Tool {
     aktion: String,
     kennung: String,
     begruendung: String,
@@ -40,7 +40,7 @@ impl Default for Astra {
         }
     }
 }
-fn anfrage(port: u16, modell: String, frage: String, kontext: Value) -> R<Tool> {
+pub(crate) fn anfrage(port: u16, modell: String, frage: String, kontext: Value) -> R<Tool> {
     let wortlaut = frage.to_lowercase();
     let nur = [
         "zeige nur ",

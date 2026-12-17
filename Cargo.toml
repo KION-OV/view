@@ -6,6 +6,7 @@ publish = false
 description = "KIONOV.view · Plan- und Modellansicht mit KIONOV.plan"
 
 [dependencies]
+ifc-lite-processing = { version = "=33.0.0", default-features = false }
 eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }

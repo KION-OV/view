@@ -1,0 +1,13 @@
+view.kionov.com {
+    encode zstd gzip
+    request_body {
+        max_size 100MB
+    }
+    @identity path /login /callback /logout
+    handle @identity {
+        reverse_proxy 127.0.0.1:8972
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8980
+    }
+}
