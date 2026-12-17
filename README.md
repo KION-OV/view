@@ -2,11 +2,11 @@
 
 **Plan- und Modellansicht** · Entwicklungsstand 0.1.0
 
-Zwei lokale Modellstände vergleichen, Kanten messen und einen ergänzenden PDF-Plan kalibrieren. Der Start zeigt den synthetischen Fenstervergleich. Für eigene Dateien **Modelle und Pläne** öffnen.
+Zwei lokale Modellstände vergleichen, Kanten messen und einen ergänzenden PDF-Plan kalibrieren. Die Anwendung startet unter **Modelle und Pläne**.
 
 [Arbeitsablauf](#ausprobieren) · [Produktziel](docs/Produkt.md) · [Websitetext](docs/Website.md) · [Arbeitspakete](docs/Arbeitspakete.md) · [Design](docs/Design.md) · [PLAN und Astra](docs/Anbindung.md)
 
-![Laufende Windows-Anwendung KIONOV.view mit dem synthetischen Teststand](docs/Arbeitsplatz.png)
+![Windows-Arbeitsplatz mit zwei synthetischen IFC-Ständen aus dem PLAN-Testbestand](docs/Modellvergleich.png)
 
 ## Starten
 
@@ -18,21 +18,27 @@ cd view
 cargo run --locked
 ```
 
-Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Das Programm startet direkt mit Beispieldaten. Ein weiterer Checkout, ein Server und ein API-Schlüssel sind für diesen Stand entbehrlich.
+Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Der Arbeitsbereich startet leer. Ein weiterer Checkout, ein Server und ein API-Schlüssel sind für diesen Stand entbehrlich.
 
 ## Ausprobieren
 
-Bei F-21 ist Ausgabe C 300 mm breiter als B. Die Öffnungsfläche wächst um 0,60 m². Wähle „Wie B“ und prüfe, dass die Differenz verschwindet.
+Im separaten Beispiel **Planvergleich** ist bei F-21 Ausgabe C 300 mm breiter als B. Die Öffnungsfläche wächst um 0,60 m². Wähle „Wie B“ und prüfe, dass die Differenz verschwindet.
 
 **Entwicklungsgrenze**
 
-Das Fensterbeispiel bleibt getrennt von eigenen Dateien. Die neue Fachansicht zeigt Kanten im IFC4-Teilprofil und PLAN-Zeichenobjekte. PDF benötigt die lokalen Poppler-Programme `pdfinfo` und `pdftoppm` im PATH. Ohne sie funktionieren die Modellansichten weiterhin.
+Das Fensterbeispiel bleibt getrennt von eigenen Dateien. Die Fachansicht zeigt räumliche Körper und Zeichnungen aus dem unterstützten IFC4- und PLAN-Profil. PDF benötigt die lokalen Poppler-Programme `pdfinfo` und `pdftoppm` im PATH. Ohne sie funktionieren die Modellansichten weiterhin.
 
-Astra verwendet hier lokale Regeln. Vorschläge lassen sich prüfen, übernehmen und zurücknehmen. Ein KI-Dienst ist noch nicht angebunden. Der [Produktentwurf](docs/Produkt.md) beschreibt den geplanten Ausbau.
+## Lokale KI und PLAN-Aufträge
+
+Rechts unter **Astra · lokale KI → Modell auf diesem Rechner** Port und Modellnamen eines lokalen Offline-Servers mit llama.cpp-kompatibler Chat-Schnittstelle eintragen. Alternativ vor dem Start `KIONOV_LLM_PORT` und `KIONOV_LLM_MODEL` setzen. Der Dienst muss schon laufen. Für diesen Weg benötigt VIEW lokales curl. Der Aufruf geht ausschließlich an 127.0.0.1. Die Frage und bis zu 32 Bauteile gehen erst mit **Vorschlag anfordern** an diesen Dienst. Nur einen selbst kontrollierten lokalen Dienst ohne Weiterleitung verwenden.
+
+Eine Frage wie „Zeige nur das gewählte Fenster“ erzeugt einen prüfbaren Vorschlag. Kamera und Schnitte lassen sich korrigieren. Übernehmen, Verwerfen und Rückgängig bleiben getrennte Schritte. Die lokalen Vergleichsregeln und das Fensterbeispiel arbeiten auch ohne KI.
+
+Für eine Rückgabe in PLAN unter **Baustelle → Fachmodule** den Auftrag erteilen. In VIEW die zugehörige Datei in B oder als einzigen Stand öffnen und **Aktiven Auftrag aus PLAN verknüpfen** wählen. Nach der Prüfung unter **Details** den PLAN-Entwurf lokal ausgeben. Die Ausgabe verschickt nichts und verändert die Quelle nicht.
 
 ## Mit einem PLAN-Projekt arbeiten
 
-Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**. Beim Projektwechsel wird der gespeicherte Modellstand geprüft. In der Objektliste kannst du nach Art oder Kennung filtern, im Grundriss das Geschoss wechseln, zoomen und Bauteile auswählen. Unter **Projektstand** findest du „Modellinhalt nach Geschoss“. Ein Klick auf den Geschossnamen öffnet die entsprechende Ebene.
+Für den separaten PLAN-Grundriss über **Öffnen → PLAN-Datei** eine .kplan-Datei im Format 2 wählen. Für räumliche Ansichten und den Vergleich im Startbereich **A öffnen** verwenden. Beim Projektwechsel wird der gespeicherte Modellstand geprüft. In der Objektliste kannst du nach Art oder Kennung filtern, im Grundriss das Geschoss wechseln, zoomen und Bauteile auswählen. Unter **Projektstand** findest du „Modellinhalt nach Geschoss“. Ein Klick auf den Geschossnamen öffnet die entsprechende Ebene.
 
 - **Strg+K** sucht Bereiche und Bauteile. Pfeiltasten wechseln den Treffer. Eingabe öffnet ihn, Esc führt zurück.
 - **Strg+S** schreibt den Entwurf in eine neue JSON-Datei. Ein bestehender Dateiname wird abgewiesen. Zum Wiederöffnen zuerst denselben PLAN-Stand laden.
@@ -57,14 +63,24 @@ cargo run --locked -- --grat
 
 ## Modelle und Pläne
 
-1. Über **A öffnen** den älteren und über **B öffnen** den neueren Stand desselben Projekts wählen. Beide müssen dasselbe Format haben. Ergänze bei Bedarf den PDF-Plan vor der Arbeit am Blick. Beim Wechsel der Quellen beginnt eine neue Ansicht. Unter Linux zuvor jeweils den Dateipfad eintragen.
-2. Nach Geschoss, Kennung oder Änderungsstatus filtern. Eine Zeile wählt das Bauteil. Eine angeklickte Kante zeigt ihre räumliche Länge rechts unter Auswahl. Ziehen verschiebt die Ansicht. Neigung, Zoom und Z-Schnitt bestimmen den Blick. Die aufklappbaren Quellen enthalten Importhinweise und Prüfwerte.
+1. Über **A öffnen** den älteren und über **B öffnen** den neueren Stand desselben Projekts wählen. Nach dem ersten Öffnen liegen die weiteren Dateibefehle unter **Dateien öffnen, verknüpfen und sichern**. Beide Stände müssen dasselbe Format haben. Ergänze bei Bedarf den PDF-Plan vor der Arbeit am Blick. Beim Wechsel der Quellen beginnt eine neue Ansicht. Unter Linux zuvor jeweils den Dateipfad eintragen.
+2. Nach Geschoss, Kennung oder Änderungsstatus filtern. Eine Zeile wählt das Bauteil. Eine angeklickte Kante zeigt ihre räumliche Länge rechts unter Auswahl. Ziehen verschiebt die Ansicht. Rechts ziehen dreht das Modell. Neigung, Zoom und Schnitte in X, Y und Z bestimmen den Blick. Unter **Eigenschaften und Korrekturen** lassen sich fehlende Maße lokal ergänzen. **Kantenmaß merken** hält den Beleg fest. Die aufklappbaren Quellen enthalten Importhinweise und Prüfwerte.
 3. Für ein Objekt aus B rechts bei Astra den Vergleich vorbereiten, korrigieren und übernehmen. Bei neuer Kennung den passenden entfallenen Eintrag aus A ausdrücklich wählen. Strg+Z nimmt einen Schritt zurück. Auf schmalen Fenstern liegen Auswahl und Astra unter Details.
 4. Im PDF **Referenz** wählen, die bekannte Länge in Metern eingeben und beide Endpunkte anklicken. Danach unter **Messen** zwei Punkte wählen. Jede Seite hat ihre eigene Referenz und Drehung.
-5. **Ansicht sichern** schreibt eine neue JSON-Datei ohne Modelle. Zum Wiederöffnen die Originale in denselben Plätzen zuordnen und **Ansicht laden** wählen. Geänderte Dateien sperren das Laden. **Quellen schließen** ist nach dem Sichern oder Zurücksetzen möglich.
+5. Unter **Gespeicherte Blicke und Maßbelege** einzelne Blicke benennen und die Übergabe kommentieren. **Ansicht sichern** schreibt eine neue JSON-Datei ohne Modelle. Zum Wiederöffnen die Originale in denselben Plätzen zuordnen und **Ansicht laden** wählen. Geänderte Dateien sperren das Laden. **Quellen schließen** ist nach dem Sichern oder Zurücksetzen möglich.
 
 Details zu [Importprofil und Grenzen](docs/Anbindung.md) sowie zur [gemeinsamen Übergabe](docs/Koordination.md).
 
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 2 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 
 Internes KIONOV-Projekt. Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
+
+## Direkt öffnen
+
+```sh
+kionov-view --a Alt.ifc --b Neu.ifc --pdf Plan.pdf
+kionov-view --a Alt.ifc --b Neu.ifc --pdf Plan.pdf --ansicht Blick.json
+kionov-view --a Projekt.kplan --auftrag Auftrag.json
+```
+
+Mit `--check` prüft derselbe Aufruf die Dateien ohne Fenster. Ohne Eingabedatei bezieht sich `--check` auf das eingebaute Beispiel.

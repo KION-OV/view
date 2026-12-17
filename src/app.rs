@@ -113,6 +113,12 @@ fn startziel(p: &Plan) -> Option<String> {
     }
 }
 impl App {
+    pub fn startdateien(&mut self, files: Vec<(usize, PathBuf)>) {
+        self.seite = Seite::Dateien;
+        self.letzte = Seite::Dateien;
+        self.viewer.start(files)
+    }
+
     pub fn neu(c: &Context, p: Plan, grat: bool, capture: Option<PathBuf>) -> Self {
         style(c);
         let mut menu = Menu::Auto;
@@ -390,7 +396,16 @@ impl App {
     fn treffer(&self) -> Vec<(String, Seite, Option<usize>)> {
         let q = self.suche.wort.trim().to_lowercase();
         let mut v = Vec::new();
-        let direkt = if q.is_empty() {
+        let fach = self.seite == Seite::Dateien && self.viewer.belegt();
+        if fach {
+            v.extend(
+                self.viewer
+                    .suche(&q)
+                    .into_iter()
+                    .map(|(i, l)| (l, Seite::Dateien, Some(i))),
+            );
+        }
+        let direkt = if fach || q.is_empty() {
             None
         } else {
             self.plan
@@ -417,6 +432,9 @@ impl App {
             if format!("{titel} {}", z.titel()).to_lowercase().contains(&q) {
                 v.push((titel.into(), z, None))
             }
+        }
+        if fach {
+            return v;
         }
         for (i, e) in self.plan.teile.iter().enumerate() {
             if direkt == Some(i) {
@@ -480,12 +498,16 @@ impl App {
                 });
             if let Some((z, index)) = action {
                 if let Some(i) = index {
-                    let e = &self.plan.teile[i];
-                    self.wahl = Some(e.token.clone());
-                    self.plan.aktiv = e.geschoss;
-                    self.ansicht.zoom = 1.;
-                    self.ansicht.verschiebung = Vec2::ZERO;
-                    self.ansicht.liste = false
+                    if z == Seite::Dateien {
+                        self.viewer.waehlen(i)
+                    } else {
+                        let e = &self.plan.teile[i];
+                        self.wahl = Some(e.token.clone());
+                        self.plan.aktiv = e.geschoss;
+                        self.ansicht.zoom = 1.;
+                        self.ansicht.verschiebung = Vec2::ZERO;
+                        self.ansicht.liste = false
+                    }
                 }
                 self.weg(z);
                 self.suchende(c)
@@ -586,10 +608,18 @@ impl App {
                                         .truncate()
                                         .sense(Sense::click()),
                                 )
-                                .on_hover_text("Projektstand anzeigen")
+                                .on_hover_text(if self.seite == Seite::Dateien {
+                                    "Quellstand anzeigen"
+                                } else {
+                                    "Projektstand anzeigen"
+                                })
                                 .clicked()
                             {
-                                self.weg(Seite::Projekt)
+                                if self.seite == Seite::Dateien {
+                                    self.viewer.quellen_info()
+                                } else {
+                                    self.weg(Seite::Projekt)
+                                }
                             }
                         }
                     });

@@ -1,3 +1,6 @@
+mod arbeit;
+mod astra;
+mod szene;
 use crate::quellen::*;
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,26 @@ impl Blatt {
 }
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Blick {
+    #[serde(default)]
+    azimut: f32,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+    #[serde(default)]
+    draht: bool,
+    #[serde(default)]
+    isoliert: bool,
+    #[serde(default)]
+    korrekturen: BTreeMap<String, [Option<f64>; 3]>,
+    #[serde(default)]
+    belege: Vec<(String, usize)>,
+    #[serde(default)]
+    notiz: String,
+    #[serde(default)]
+    register: bool,
+    #[serde(default)]
+    archiv: Vec<serde_json::Value>,
     id: String,
     ebene: String,
     aus: BTreeSet<String>,
@@ -121,6 +144,11 @@ enum Import {
 }
 #[derive(Default)]
 pub struct View {
+    queue: std::collections::VecDeque<(usize, PathBuf)>,
+    erwartet: Option<[Option<Quelle>; 3]>,
+    szene: szene::Szene,
+    ki: astra::Astra,
+    neuer_name: String,
     daten: [Option<Datei>; 3],
     b: Blick,
     gesichert: Blick,
@@ -138,7 +166,54 @@ pub struct View {
     wechsel: Option<(usize, Datei)>,
     fehlerbild: bool,
 }
+fn egui_ablage(ui: &mut Ui, leer: bool, inhalt: impl FnOnce(&mut Ui)) {
+    if leer {
+        inhalt(ui)
+    } else {
+        CollapsingHeader::new("Dateien öffnen, verknüpfen und sichern")
+            .id_salt("dateien")
+            .show(ui, inhalt);
+    }
+}
 impl View {
+    pub fn start(&mut self, files: Vec<(usize, PathBuf)>) {
+        self.queue = files.into()
+    }
+    pub fn suche(&self, q: &str) -> Vec<(usize, String)> {
+        self.daten[..2]
+            .iter()
+            .flatten()
+            .flat_map(|d| d.obj.iter())
+            .enumerate()
+            .filter_map(|(i, (k, o))| {
+                let label = format!("{} · {} · {} · {}", o.art, o.name, o.ebene, k);
+                label.to_lowercase().contains(q).then_some((i, label))
+            })
+            .take(10)
+            .collect()
+    }
+    pub fn waehlen(&mut self, n: usize) {
+        if let Some((id, _)) = self.daten[..2]
+            .iter()
+            .flatten()
+            .flat_map(|d| d.obj.iter())
+            .nth(n)
+        {
+            let alt = self.b.clone();
+            self.b.id = id.clone();
+            self.b.pdf = false;
+            self.b.kante = None;
+            self.b.ebene.clear();
+            self.b.aus.remove(id);
+            self.kandidat.clear();
+            self.filter.clear();
+            self.notiere(alt)
+        }
+    }
+    pub fn belegt(&self) -> bool {
+        self.daten.iter().any(Option::is_some)
+    }
+
     pub fn oeffnen(&mut self, c: &Context) {
         if let Some(p) = self.pfad(false) {
             let ext = p
@@ -168,6 +243,15 @@ impl View {
     }
     fn modell(&self) -> Option<&Datei> {
         self.daten[1].as_ref().or(self.daten[0].as_ref())
+    }
+    pub fn quellen_info(&mut self) {
+        self.info = self
+            .daten
+            .iter()
+            .flatten()
+            .map(|d| format!("{} · {} · {}", d.info.revision, d.info.einheit, d.info.hash))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
     pub fn titel(&self) -> String {
         self.modell()
@@ -205,6 +289,9 @@ impl View {
         self.info.clear()
     }
     fn neu(&mut self, b: Blick) {
+        self.szene = Default::default();
+        self.ki.abbruch();
+        self.filter.clear();
         self.b = b;
         self.gesichert = self.b.clone();
         self.zurueck.clear();
@@ -213,11 +300,44 @@ impl View {
         self.bild = None;
     }
     fn setze(&mut self, i: usize, d: Datei) {
+        if self.daten[i].is_none() && self.belegt() {
+            let dirty = self.offen();
+            let old = self.gesichert.clone();
+
+            self.daten[i] = Some(d);
+            let mut b = self.b.clone();
+            b.pdf = i == 2;
+            if i == 2 {
+                b.seite = 1;
+                b.blaetter.insert(1, Blatt::default());
+            }
+            if i < 2 && self.daten[1 - i].is_none() {
+                b.azimut = 330.;
+                b.winkel = 55.;
+            }
+            if i == 1 {
+                b.auftrag = None;
+                b.register = false
+            }
+            self.neu(b);
+            if dirty {
+                self.gesichert = old;
+                if i == 1 {
+                    self.gesichert.auftrag = None;
+                    self.gesichert.register = false
+                }
+            }
+            return;
+        }
+
+        let spatial = d.obj.values().any(|o| !o.flaechen.is_empty());
         self.daten[i] = Some(d);
         let mut initial = Blick {
             zoom: 1.,
             seite: 1,
             pdf: i == 2,
+            winkel: if spatial { 55. } else { 0. },
+            azimut: if spatial { 330. } else { 0. },
             ..Default::default()
         };
         if self.daten[2].is_some() {
@@ -260,13 +380,28 @@ impl View {
             if self.offen() {
                 return Err("Bitte die Ansicht zuerst sichern oder zurücksetzen.".into());
             }
-            let pkt: Paket = serde_json::from_value(v).map_err(|e| e.to_string())?;
-            if self.daten.iter().all(Option::is_none)
-                || pkt.schema != "kionov.view/1"
-                || pkt.quellen != self.quellen()
-            {
+            let mut pkt: Paket = serde_json::from_value(
+                v.get("result")
+                    .and_then(|r| r.get("payload"))
+                    .cloned()
+                    .unwrap_or(v),
+            )
+            .map_err(|e| e.to_string())?;
+            if pkt.schema != "kionov.view/1" {
+                return Err("Unbekanntes Ansichtspaket".into());
+            }
+            for (slot, file) in pkt.quellen.iter_mut().zip(self.daten.iter()) {
+                if let (Some(q), Some(d)) = (slot, file) {
+                    if q.hash == d.info.hash && q.format != "kplan" {
+                        q.revision = d.info.revision.clone()
+                    }
+                }
+            }
+            if self.daten.iter().all(Option::is_none) || pkt.quellen != self.quellen() {
+                self.erwartet = Some(pkt.quellen);
                 return Err("Bitte dieselben Quellen in A, B und PDF zuordnen. Dateiprüfwerte und Revisionen müssen übereinstimmen.".into());
             }
+            self.erwartet = None;
             let b = pkt.blick;
             if !(0.1..=30.).contains(&b.zoom)
                 || b.seite == 0
@@ -284,13 +419,23 @@ impl View {
             {
                 return Err("Auswahl fehlt in den Quellen".into());
             }
-            if let Some(q) = &b.auftrag {
-                pruefen(q, self.modell().ok_or("Modell fehlt")?)?
+            self.validiere(&b)?;
+            let mut b = b;
+            if b.auftrag.is_some() && self.live(&b).is_err() {
+                b.auftrag = None;
+                b.register = false;
+                self.neu(b);
+                self.info =
+                    "Auftrag nicht mehr gültig. Ansicht lokal ohne Rückgaberecht geöffnet.".into()
+            } else {
+                self.neu(b)
             }
-            self.neu(b)
         } else {
             let d = self.modell().ok_or("Bitte PLAN-Stand öffnen")?;
-            pruefen(&v, d)?;
+            let register = Self::request(d).is_ok_and(|q| q == v);
+            if !register {
+                pruefen(&v, d)?
+            }
             if self
                 .b
                 .auftrag
@@ -300,8 +445,11 @@ impl View {
                 return Err("Auftrag bereits geladen".into());
             }
             let alt = self.b.clone();
-            self.b.id = v["focus"][0].as_str().unwrap().into();
+            self.b.id = v["focus"][0].as_str().unwrap_or_default().into();
+            self.b.kante = None;
+            self.b.register = register;
             self.b.auftrag = Some(v);
+            self.b.aus.remove(&self.b.id);
             self.b.pdf = false;
             self.b.ebene.clear();
             self.notiere(alt)
@@ -342,6 +490,7 @@ impl View {
             return Err("Zuerst Quellen öffnen".into());
         }
         self.aktuell()?;
+        self.validiere(&self.b)?;
         let pkt = json!(Paket {
             schema: "kionov.view/1".into(),
             quellen: self.quellen(),
@@ -349,19 +498,18 @@ impl View {
         });
         if rueckgabe {
             let q = self.b.auftrag.as_ref().ok_or("PLAN-Auftrag fehlt")?;
-            pruefen(q, self.modell().ok_or("Stand fehlt")?)?;
-            if !q["focus"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|x| x == &self.b.id)
+            let live = self.live(&self.b)?;
+            let focus = q["focus"].as_array().ok_or("Fokus fehlt")?;
+            if !live.obj.contains_key(&self.b.id)
+                || !focus.is_empty() && !focus.iter().any(|x| x == &self.b.id)
             {
-                return Err("Auswahl außerhalb des Auftrags".into());
+                return Err("Gültiges Objekt aus dem Auftrag auswählen.".into());
             }
-            schreiben(
-                p,
-                &json!({"request":q,"result":{"type":"viewpoint.created","baseRevision":q["revisionId"],"undoRef":q["operationId"],"automaticApproval":false,"automaticPublication":false,"payload":pkt}}),
-            )
+            let mut payload = pkt;
+            payload["evidence"] = self.belege();
+            let result = crate::planauftrag::rueckgabe(q, &live.info.intern, payload)?;
+            self.aktuell()?;
+            schreiben(p, &result)
         } else {
             schreiben(p, &pkt)?;
             self.gesichert = self.b.clone();
@@ -386,14 +534,16 @@ impl View {
                             || a.info.modell != d.info.modell
                     })
                 {
+                    self.queue.clear();
                     self.info = "Format, Projekt oder Modell passen nicht zusammen.".into()
-                } else if self.offen() {
+                } else if self.offen() && self.daten[i].is_some() {
                     self.wechsel = Some((i, d))
                 } else {
                     self.setze(i, d)
                 }
             }
             Err(e) => {
+                self.queue.clear();
                 self.info = e;
                 self.fehlerbild = true
             }
@@ -405,50 +555,90 @@ impl View {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         self.poll(ui.ctx());
-        ui.heading("Modelle und Pläne");
-        ui.horizontal_wrapped(|ui| {
-            for (i, s) in [
-                "A öffnen",
-                "B öffnen",
-                "PDF öffnen",
-                "Ansicht laden",
-                "PLAN-Auftrag",
-            ]
-            .iter()
-            .enumerate()
-            {
-                if ui.button(*s).clicked() {
-                    if let Some(p) = self.pfad(false) {
-                        self.laden(ui.ctx(), i, p)
-                    } else if !cfg!(windows) {
-                        self.info = "Dateipfad eintragen".into()
-                    }
+        if self.laden.is_none() && self.wechsel.is_none() {
+            if let Some((slot, p)) = self.queue.pop_front() {
+                self.laden(ui.ctx(), slot, p);
+                ui.ctx().request_repaint()
+            }
+        }
+        if let Some(want) = &self.erwartet {
+            ui.label("Quellen zuordnen und Ansicht erneut laden");
+            for (i, q) in want.iter().enumerate() {
+                if let Some(q) = q {
+                    ui.label(format!(
+                        "{} · {} · {} · {}",
+                        ["A", "B", "PDF"][i],
+                        q.revision,
+                        q.hash,
+                        if self.daten[i]
+                            .as_ref()
+                            .is_some_and(|d| d.info.hash == q.hash)
+                        {
+                            "passt"
+                        } else {
+                            "fehlt"
+                        }
+                    ));
                 }
             }
-            if ui.button("Ansicht sichern").clicked() {
-                self.sichern(false)
+            if ui.button("Zuordnung abbrechen").clicked() {
+                self.erwartet = None
             }
-            if ui
-                .add_enabled(
-                    !self.offen() && self.laden.is_none() && self.wechsel.is_none(),
-                    Button::new("Quellen schließen"),
-                )
-                .clicked()
+        }
+        ui.heading("Modelle und Pläne");
+        let leer = !self.belegt();
+        egui_ablage(ui, leer, |ui| {
+            if self.modell().is_some_and(|d| d.info.format == "kplan")
+                && ui.button("Aktiven Auftrag aus PLAN verknüpfen").clicked()
             {
-                *self = Self::default();
+                if let Err(e) = self.verknuepfen() {
+                    self.info = e
+                }
             }
-            if ui.button("Zurücksetzen").clicked() {
-                let alt = self.b.clone();
-                self.b = self.gesichert.clone();
-                self.notiere(alt);
-                self.reset()
-            }
+            ui.horizontal_wrapped(|ui| {
+                for (i, s) in [
+                    "A öffnen",
+                    "B öffnen",
+                    "PDF öffnen",
+                    "Ansicht laden",
+                    "PLAN-Auftrag",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if ui.button(*s).clicked() {
+                        if let Some(p) = self.pfad(false) {
+                            self.laden(ui.ctx(), i, p)
+                        } else if !cfg!(windows) {
+                            self.info = "Dateipfad eintragen".into()
+                        }
+                    }
+                }
+                if ui.button("Ansicht sichern").clicked() {
+                    self.sichern(false)
+                }
+                if ui
+                    .add_enabled(
+                        !self.offen() && self.laden.is_none() && self.wechsel.is_none(),
+                        Button::new("Quellen schließen"),
+                    )
+                    .clicked()
+                {
+                    *self = Self::default();
+                }
+                if ui.button("Zurücksetzen").clicked() {
+                    let alt = self.b.clone();
+                    self.b = self.gesichert.clone();
+                    self.notiere(alt);
+                    self.reset()
+                }
+            });
+            ui.add(
+                TextEdit::singleline(&mut self.pfad)
+                    .hint_text("Dateipfad · alternativ Windows-Dialog")
+                    .desired_width(f32::INFINITY),
+            );
         });
-        ui.add(
-            TextEdit::singleline(&mut self.pfad)
-                .hint_text("Dateipfad · alternativ Windows-Dialog")
-                .desired_width(f32::INFINITY),
-        );
         if let Some((i, d)) = &self.wechsel {
             ui.label(format!("{} öffnen und die aktuelle Ansicht zurücksetzen? Ungesicherte Änderungen gehen verloren.",d.info.revision));
             let _ = i;
@@ -466,6 +656,7 @@ impl View {
                 ui.spinner();
                 if ui.button("Import abbrechen").clicked() {
                     self.laden = None;
+                    self.queue.clear();
                     self.fehlerbild = true
                 }
             });
@@ -473,6 +664,58 @@ impl View {
         if !self.info.is_empty() {
             ui.colored_label(crate::design::WARNUNG, &self.info);
         }
+        let hinweise = self
+            .daten
+            .iter()
+            .flatten()
+            .map(|d| d.warn.len())
+            .sum::<usize>();
+        if hinweise > 0 {
+            ui.colored_label(
+                crate::design::WARNUNG,
+                format!("{hinweise} Importhinweise unter Quellen prüfen."),
+            );
+        }
+        if let [Some(a), Some(b), _] = &self.daten {
+            if a.info.karte != b.info.karte
+                || a.info.ursprung != b.info.ursprung
+                || a.info.nord != b.info.nord
+            {
+                ui.colored_label(crate::design::WARNUNG,"Bezugssystem geändert. Die Überlagerung zeigt lokale Projektkoordinaten ohne Kartenregistrierung.");
+            }
+        }
+        if self.daten.iter().all(Option::is_none) {
+            ui.label("A und B sind zwei Stände desselben Projekts. Öffne KPLAN oder IFC4 und ergänze bei Bedarf einen PDF-Plan.");
+            return;
+        }
+        let alt = self.b.clone();
+
+        ui.horizontal_wrapped(|ui| {
+            if self.daten[..2].iter().any(Option::is_some) {
+                ui.selectable_value(&mut self.b.pdf, false, "Modell");
+            }
+            if self.daten[2].is_some() {
+                ui.selectable_value(&mut self.b.pdf, true, "PDF-Plan");
+            }
+            ui.add(
+                Slider::new(&mut self.b.zoom, 0.1..=30.)
+                    .logarithmic(true)
+                    .text("Zoom"),
+            );
+            if ui.button("Einpassen").clicked() {
+                self.b.zoom = 1.;
+                self.b.isoliert = false;
+                self.b.mitte = [0.; 2]
+            }
+        });
+        if self.b.pdf {
+            self.pdf(ui)
+        } else if self.modell().is_some() {
+            self.modell_ui(ui)
+        }
+        self.archiv(ui);
+        ui.separator();
+        ui.strong("Quellen");
         for (i, d) in self.daten.iter().enumerate() {
             if let Some(d) = d {
                 ui.push_id(i, |ui| {
@@ -492,7 +735,18 @@ impl View {
                                     d.info.projekt, d.info.ursprung, d.info.verschiebung
                                 ));
                             }
+                            if !d.info.revision_id.is_empty() {
+                                ui.label(format!("Revision {}", d.info.revision_id));
+                            }
                             if let Some(pt) = d.punkte.get(self.filter.trim()) {
+                                if let Some([e, n, h, x, y, s]) = d.info.karte {
+                                    ui.label(format!(
+                                        "Kartenkoordinaten {:.3}, {:.3}, {:.3}",
+                                        e + s * (x * pt[0] - y * pt[1]),
+                                        n + s * (y * pt[0] + x * pt[1]),
+                                        h + s * pt[2]
+                                    ));
+                                }
                                 ui.label(format!("Bezug {} · {pt:?} m", self.filter));
                             }
                             for w in &d.warn {
@@ -503,38 +757,18 @@ impl View {
                 });
             }
         }
-        if self.daten.iter().all(Option::is_none) {
-            ui.label("A und B sind zwei Stände desselben Projekts. Öffne KPLAN oder IFC4 und ergänze bei Bedarf einen PDF-Plan.");
-            return;
-        }
-        let alt = self.b.clone();
-        ui.horizontal_wrapped(|ui| {
-            if self.daten[..2].iter().any(Option::is_some) {
-                ui.selectable_value(&mut self.b.pdf, false, "Modell");
-            }
-            if self.daten[2].is_some() {
-                ui.selectable_value(&mut self.b.pdf, true, "PDF-Plan");
-            }
-            ui.add(
-                Slider::new(&mut self.b.zoom, 0.1..=30.)
-                    .logarithmic(true)
-                    .text("Zoom"),
-            );
-            if ui.button("Einpassen").clicked() {
-                self.b.zoom = 1.;
-                self.b.mitte = [0.; 2]
-            }
-        });
-        if self.b.pdf {
-            self.pdf(ui)
-        } else if self.modell().is_some() {
-            self.modell_ui(ui)
-        }
+
         self.notiere(alt)
     }
     fn pdf(&mut self, ui: &mut Ui) {
         let Some(d) = &self.daten[2] else { return };
         let old = self.b.seite;
+        if ui.button("Messpunkte zurücksetzen").clicked() {
+            if let Some(blatt) = self.b.blaetter.get_mut(&old) {
+                blatt.messung = None
+            }
+            self.punkt = None
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("Seite von {}", d.info.seiten));
             ui.add(DragValue::new(&mut self.b.seite).range(1..=d.info.seiten));
@@ -543,6 +777,14 @@ impl View {
                 self.fehlerbild = false
             }
             let b = self.b.blaetter.entry(self.b.seite).or_default();
+            if b.referenz.is_none() || b.meter <= 0. {
+                ui.label("Nicht kalibriert");
+            }
+            if ui.button("Referenz löschen").clicked() {
+                b.referenz = None;
+                b.meter = 0.;
+                self.punkt = None
+            }
             if ui.button("90° drehen").clicked() {
                 b.drehung = (b.drehung + 1) % 4;
                 self.punkt = None;
@@ -651,6 +893,10 @@ impl View {
         }
     }
     fn modell_ui(&mut self, ui: &mut Ui) {
+        if self.szene.zeichnen(ui, &mut self.b, &self.daten) {
+            self.kandidat.clear()
+        }
+        ui.small("Links ziehen zum Verschieben, rechts zum Drehen. Kante wählen für die volle Länge. A erscheint in Ocker.");
         let [a, b, _] = &self.daten;
         let mut rows = BTreeMap::new();
         let mut ebenen = BTreeSet::new();
@@ -704,7 +950,16 @@ impl View {
                         },
                         _ => "Einzelstand",
                     };
-                    let l = format!("{status} · {} · {} · {k} · {}", o.ebene, o.art, o.name);
+                    let l = format!(
+                        "{status} · {} · {} · {} · {k} {}",
+                        o.ebene,
+                        o.art,
+                        o.name,
+                        o.eigenschaften
+                            .get("KIONOV-ID")
+                            .map(String::as_str)
+                            .unwrap_or("")
+                    );
                     l.to_lowercase().contains(&f).then_some((k, l))
                 })
                 .collect::<Vec<_>>();
@@ -736,7 +991,7 @@ impl View {
         });
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.b.alt, "A überlagern");
-            ui.add(Slider::new(&mut self.b.winkel, 0.0..=90.).text("Neigung °"));
+            ui.add(Slider::new(&mut self.b.winkel, 0.0..=180.).text("Neigung °"));
             if ui
                 .selectable_label(self.b.schnitt.is_some(), "Z-Schnitt")
                 .clicked()
@@ -751,103 +1006,37 @@ impl View {
                 ui.add(DragValue::new(z).speed(0.1).suffix(" m"));
             }
         });
-        let (res, p) =
-            ui.allocate_painter(vec2(ui.available_width(), 340.), Sense::click_and_drag());
-        let rot = self.b.winkel.to_radians() as f64;
-        let origin = b.as_ref().or(a.as_ref()).unwrap().info.verschiebung;
-        let project = |v: P| {
-            pos2(
-                (v[0] + origin[0]) as f32,
-                (-rot.cos() * (v[1] + origin[1]) - rot.sin() * (v[2] + origin[2])) as f32,
-            )
-        };
-        let mut bounds = Rect::NOTHING;
-        let mut lines = vec![];
-        for (i, d) in [a, b].into_iter().enumerate() {
-            let Some(d) = d else { continue };
-            for (k, o) in &d.obj {
-                if i == 0 && b.is_some() && !self.b.alt && self.b.id != *k
-                    || self.b.aus.contains(k)
-                    || !self.b.ebene.is_empty() && self.b.ebene != o.ebene
-                {
-                    continue;
+        ui.horizontal_wrapped(|ui| {
+            ui.add(Slider::new(&mut self.b.azimut, 0.0..=360.).text("Drehung °"));
+            ui.checkbox(&mut self.b.draht, "Drahtmodell");
+            ui.checkbox(&mut self.b.isoliert, "Nur Auswahl");
+            for (label, v) in [("X-Schnitt", &mut self.b.x), ("Y-Schnitt", &mut self.b.y)] {
+                if ui.selectable_label(v.is_some(), label).clicked() {
+                    *v = if v.is_some() { None } else { Some(0.) }
                 }
-                for (j, &(mut x, mut y)) in o.kanten.iter().enumerate() {
-                    if let Some(z) = self.b.schnitt {
-                        if x[2] > z && y[2] > z {
-                            continue;
-                        }
-                        if (x[2] > z) != (y[2] > z) {
-                            let t = (z - x[2]) / (y[2] - x[2]);
-                            let cut = std::array::from_fn(|i| x[i] + t * (y[i] - x[i]));
-                            if x[2] > z {
-                                x = cut
-                            } else {
-                                y = cut
-                            }
-                        }
-                    }
-                    let pts = [project(x), project(y)];
-                    for v in pts {
-                        bounds.extend_with(v)
-                    }
-                    lines.push((i, k, j, pts));
+                if let Some(val) = v {
+                    ui.add(DragValue::new(val).speed(0.05).suffix(" m"));
                 }
             }
-        }
-        if lines.is_empty() {
-            p.text(
-                res.rect.center(),
-                Align2::CENTER_CENTER,
-                "Keine sichtbaren Kanten",
-                FontId::default(),
-                Color32::GRAY,
-            );
-            return;
-        }
-        let scale = ((res.rect.width() - 24.) / bounds.width().max(0.01))
-            .min(310. / bounds.height().max(0.01))
-            * self.b.zoom;
-        if res.dragged() {
-            let delta = res.drag_delta() / res.rect.width();
-            self.b.mitte[0] += delta.x;
-            self.b.mitte[1] += delta.y
-        }
-        let center = res.rect.center() + vec2(self.b.mitte[0], self.b.mitte[1]) * res.rect.width();
-        let mut best = 9.;
-        let mut hit = None;
-        for (i, k, j, pts) in lines {
-            let sel = *k == self.b.id || i == 0 && self.b.paare.get(&self.b.id) == Some(k);
-            let pts = pts.map(|x| center + (x - bounds.center()) * scale);
-            let color = if i == 0 && b.is_some() {
-                Color32::from_rgb(180, 105, 24)
-            } else if sel {
-                crate::design::TEAL
-            } else {
-                crate::design::INK
-            };
-            p.line_segment(pts, Stroke::new(if sel { 3. } else { 1.3_f32 }, color));
-            if let Some(x) = res.interact_pointer_pos().filter(|_| res.clicked()) {
-                let v = pts[1] - pts[0];
-                let t = ((x - pts[0]).dot(v) / v.length_sq().max(0.00001)).clamp(0., 1.);
-                let dist = x.distance(pts[0] + v * t);
-                if dist <= best {
-                    best = dist;
-                    hit = Some((i, k.clone(), j))
-                }
+            if ui.button("3D").clicked() {
+                self.b.winkel = 58.;
+                self.b.azimut = 325.;
             }
-        }
-        if let Some((i, k, j)) = hit {
-            self.b.id = k.clone();
-            self.kandidat.clear();
-            self.b.kante = Some((format!("{i}{k}"), j))
-        }
-        ui.label("Kante anklicken zum Messen · Ziehen verschiebt den Blick · A in Ocker");
+            if ui.button("Grundriss").clicked() {
+                self.b.winkel = 0.;
+                self.b.azimut = 0.;
+            }
+            if ui.button("Schnitte aus").clicked() {
+                self.b.schnitt = None;
+                self.b.x = None;
+                self.b.y = None
+            }
+        });
     }
-
     pub fn details(&mut self, ui: &mut Ui) {
         let alt = self.b.clone();
         ui.heading("Auswahl");
+        self.angaben(ui);
         if self.b.pdf {
             ui.label(format!("PDF · Seite {}", self.b.seite));
             if let Some(b) = self.b.blaetter.get(&self.b.seite) {
@@ -894,7 +1083,8 @@ impl View {
             }
         }
         ui.separator();
-        ui.heading("Astra · lokale Regeln");
+        self.astra(ui);
+        ui.heading("Vergleich · lokale Regeln");
         if let [Some(a), Some(b), _] = &self.daten {
             let id = &self.b.id;
             if let Some(y) = b.obj.get(id) {
@@ -940,12 +1130,37 @@ impl View {
                     } else {
                         "Manuell gewählte Zuordnung"
                     });
-                    ui.label(vergleich(x, y));
+                    ui.label(vergleich(&self.werte(0, key, x), &self.werte(1, id, y)));
+                    if !x.gleiche_geometrie(y) {
+                        ui.label("Geometrie oder Lage geändert");
+                    }
+                    if x.ebene != y.ebene {
+                        ui.label(format!("Geschoss {} → {}", x.ebene, y.ebene));
+                    }
+                    for key in x
+                        .eigenschaften
+                        .keys()
+                        .chain(y.eigenschaften.keys())
+                        .collect::<BTreeSet<_>>()
+                    {
+                        if x.eigenschaften.get(key) != y.eigenschaften.get(key) {
+                            ui.label(format!(
+                                "{} · {} → {}",
+                                key,
+                                x.eigenschaften.get(key).map_or("offen", String::as_str),
+                                y.eigenschaften.get(key).map_or("offen", String::as_str)
+                            ));
+                        }
+                    }
                     if ui.button("Vergleich vorbereiten").clicked() {
+                        self.ki.text.clear();
                         let mut v = self.b.clone();
                         v.alt = true;
                         v.pdf = false;
                         v.ebene.clear();
+                        v.isoliert = true;
+                        v.mitte = [0.; 2];
+                        v.zoom = 1.;
                         v.aus.remove(id);
                         v.aus.remove(key);
                         if !same {
@@ -963,16 +1178,50 @@ impl View {
             ui.label("Öffne A und B, um Änderungen zu vergleichen.");
         }
         if let Some(v) = &mut self.vorschlag {
-            ui.label("Beide Stände im aktuellen Blick zeigen. Die Quellen bleiben unverändert.");
+            ui.label("Vorschau · Änderungen bleiben lokal");
+            if !v.id.is_empty() && !v.pdf {
+                let mut visible = !v.aus.contains(&v.id);
+                if ui
+                    .checkbox(&mut visible, "Gewähltes Objekt sichtbar")
+                    .changed()
+                {
+                    if visible {
+                        v.aus.remove(&v.id);
+                    } else {
+                        v.aus.insert(v.id.clone());
+                        v.isoliert = false
+                    }
+                }
+            }
+            if v.pdf {
+                ui.label(format!("PDF-Seite {}", v.seite));
+            }
+            if let Some(z) = &mut v.schnitt {
+                ui.add(DragValue::new(z).speed(0.05).suffix(" m"));
+            }
+            ui.add(Slider::new(&mut v.azimut, 0.0..=360.).text("Drehung"));
             ui.checkbox(&mut v.alt, "A einblenden");
             ui.add(Slider::new(&mut v.winkel, 0.0..=90.).text("Neigung"));
+            ui.checkbox(&mut v.isoliert, "Auf Auswahl begrenzen");
+            ui.add(Slider::new(&mut v.zoom, 0.1..=30.).text("Zoom"));
+            ui.label(format!(
+                "{} · Drehung {:.1}° · Z-Schnitt {:?}",
+                v.id, v.azimut, v.schnitt
+            ));
             if ui.button("Vorschlag übernehmen").clicked() {
-                match self.aktuell() {
-                    Ok(()) => self.b = self.vorschlag.take().unwrap(),
+                match self
+                    .aktuell()
+                    .and_then(|_| self.validiere(self.vorschlag.as_ref().unwrap()))
+                {
+                    Ok(()) => {
+                        self.b = self.vorschlag.take().unwrap();
+                        self.ki.text.clear();
+                    }
                     Err(e) => self.info = e,
                 }
             }
             if ui.button("Verwerfen").clicked() {
+                self.ki.text.clear();
                 self.vorschlag = None
             }
         }
@@ -995,6 +1244,12 @@ impl View {
             ui.label(format!("Auftrag {} · {}", q["operationId"], q["focus"]));
             if ui.button("PLAN-Entwurf lokal ausgeben").clicked() {
                 self.sichern(true)
+            }
+            if ui.button("Auftrag lösen").clicked() {
+                let prev = self.b.clone();
+                self.b.auftrag = None;
+                self.b.register = false;
+                self.notiere(prev)
             }
         } else {
             ui.small("Rückgabe nur mit passendem PLAN-Auftrag. Keine automatische Freigabe.");
@@ -1023,12 +1278,19 @@ mod tests {
             let d = Datei::lesen(p, false).unwrap();
             let (a, b) = d.obj.values().next().unwrap().kanten[0];
             assert_eq!(a[0], 300000.);
+            assert_eq!(d.obj.values().next().unwrap().flaechen.len(), 12);
             assert_eq!(b[0] - a[0], 3.);
             assert!(d.warn[0].contains("IFCSPHERE"));
             v.setze(i, d)
         }
         v.b.id = "0000000000000000000002".into();
         v.b.schnitt = Some(1.25);
+        let ctx = Context::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                v.modell_ui(ui);
+            });
+        });
         let file = dir.join("blick.json");
         v.export(&file, false).unwrap();
         v.b.schnitt = None;
@@ -1111,4 +1373,95 @@ mod tests {
         assert_eq!(seite(&p, 1, 1).unwrap().size, [900, 1800]);
         std::fs::remove_file(p).unwrap()
     }
+}
+
+pub fn check(files: Vec<(usize, PathBuf)>) -> R<()> {
+    let mut v = View::default();
+    for (i, p) in files {
+        if i < 3 {
+            let d = Datei::lesen(p, i == 2)?;
+            if i == 1
+                && v.daten[0].as_ref().is_some_and(|a| {
+                    a.info.projekt != d.info.projekt
+                        || a.info.format != d.info.format
+                        || a.info.modell != d.info.modell
+                        || a.info.projekt.is_empty()
+                })
+            {
+                return Err("Fremder Vergleichsstand".into());
+            }
+            v.setze(i, d)
+        } else {
+            v.json(i, &p)?
+        }
+    }
+    v.validiere(&v.b)?;
+    println!(
+        "{}",
+        json!({"module":"view","sources":v.quellen(),"objects":v.daten.iter().flatten().map(|d|d.obj.len()).collect::<Vec<_>>(),"warnings":v.daten.iter().flatten().flat_map(|d|&d.warn).collect::<Vec<_>>(),"evidence":v.belege()})
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn test_register(p: &Path, root: &Path, bezug: &crate::plan::Bezug) {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "view::register_und_widerruf"])
+        .env("KIONOV_VIEW_TEST_ROOT", root)
+        .env(
+            if cfg!(windows) {
+                "LOCALAPPDATA"
+            } else {
+                "HOME"
+            },
+            root,
+        )
+        .env("KIONOV_VIEW_TEST_FILE", p)
+        .env("KIONOV_VIEW_TEST_DIGEST", &bezug.digest)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+#[test]
+fn register_und_widerruf() {
+    let Some(root) = std::env::var_os("KIONOV_VIEW_TEST_ROOT").map(PathBuf::from) else {
+        return;
+    };
+    assert!(root.starts_with(std::env::temp_dir()));
+    let dbpath = crate::planauftrag::register().unwrap();
+    assert!(dbpath.starts_with(&root) && !dbpath.exists());
+    std::fs::create_dir_all(dbpath.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(&dbpath).unwrap();
+    db.execute_batch("CREATE TABLE grants(app,project,revision,digest,model,op,focus,state)")
+        .unwrap();
+    db.execute("INSERT INTO grants VALUES('view','LOCAL-1','D · Stand 1',?1,'Modell','auftrag-1',?2,'active')",[std::env::var("KIONOV_VIEW_TEST_DIGEST").unwrap(),json!(["item/1"]).to_string()]).unwrap();
+    let mut v = View::default();
+    v.setze(
+        0,
+        Datei::lesen(
+            std::env::var_os("KIONOV_VIEW_TEST_FILE").unwrap().into(),
+            false,
+        )
+        .unwrap(),
+    );
+    v.verknuepfen().unwrap();
+    assert_eq!(v.b.id, "item/1");
+    let p = root.join("result.json");
+    v.export(&p, true).unwrap();
+    let res: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    assert_eq!(res["result"]["type"], "viewpoint.created");
+    assert_eq!(res["result"]["automaticApproval"], false);
+    std::fs::remove_file(&p).unwrap();
+    db.execute_batch("UPDATE grants SET state='revoked'")
+        .unwrap();
+    assert!(v.export(&p, true).is_err());
+    assert!(!p.exists());
+    drop(db);
+    std::fs::remove_file(&dbpath).unwrap();
+    std::fs::remove_dir(dbpath.parent().unwrap()).unwrap();
+    std::fs::remove_dir(root.join(".kionov")).unwrap();
 }

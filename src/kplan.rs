@@ -300,6 +300,7 @@ mod tests {
         assert_eq!(doc.teile[0].laenge(), 4.5);
         assert_eq!(doc.bezug.revision, "D · Stand 1");
         assert!(!doc.bezug.beispiel);
+        crate::view::test_register(&file, &root, &doc.bezug);
         assert!(Plan::oeffnen(&file, &AtomicBool::new(true)).is_err());
         assert_eq!(fs::read(&file).unwrap(), before);
         db.execute_batch("UPDATE revisions SET digest='fehler'")

@@ -9,6 +9,7 @@ mod fach;
 mod ifc;
 mod kplan;
 mod plan;
+mod planauftrag;
 mod profil;
 mod quellen;
 mod view;
@@ -18,12 +19,23 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut pfad = None;
+    let mut files = vec![];
     let mut pruefen = false;
     let mut grat = false;
     let mut bild = None;
     let mut size = [1440., 900.];
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--a" | "--b" | "--pdf" | "--ansicht" | "--auftrag") => {
+                let slot = match a.to_str().unwrap() {
+                    "--a" => 0,
+                    "--b" => 1,
+                    "--pdf" => 2,
+                    "--ansicht" => 3,
+                    _ => 4,
+                };
+                files.push((slot, PathBuf::from(args.next().ok_or("Dateiname fehlt")?)))
+            }
             Some("--check") => pruefen = true,
             Some("--grat") => grat = true,
             Some("--capture") => {
@@ -45,7 +57,7 @@ fn main() -> Result<(), String> {
                 size = [w as f32, h as f32]
             }
             Some("--help" | "-h") => {
-                println!("{} [Projekt.kplan] [--check] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
+                println!("{} [Projekt.kplan] [--a Modell --b Modell --pdf Plan --ansicht Paket --auftrag Auftrag] [--check] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
                 return Ok(());
             }
             _ if pfad.is_none()
@@ -55,9 +67,34 @@ fn main() -> Result<(), String> {
             {
                 pfad = Some(PathBuf::from(a))
             }
+            _ if PathBuf::from(&a).extension().is_some_and(|s| {
+                s.eq_ignore_ascii_case("ifc") || s.eq_ignore_ascii_case("pdf")
+            }) =>
+            {
+                let p = PathBuf::from(a);
+                files.push((
+                    if p.extension().unwrap().eq_ignore_ascii_case("pdf") {
+                        2
+                    } else {
+                        usize::from(files.iter().any(|(i, _)| *i == 0))
+                    },
+                    p,
+                ))
+            }
             _ => return Err("Unbekannter Parameter. --help zeigt die Optionen.".into()),
         }
     }
+    if !files.is_empty() && pfad.is_some() {
+        return Err("Für den Vergleich --a und --b verwenden".into());
+    }
+    files.sort_by_key(|x| x.0);
+    if files.windows(2).any(|p| p[0].0 == p[1].0) {
+        return Err("Nur eine Quelle je Platz".into());
+    }
+    if pruefen && !files.is_empty() {
+        return view::check(files);
+    }
+    let start = pfad.is_none();
     let quelle = if let Some(datei) = pfad {
         plan::Plan::oeffnen(&datei, &AtomicBool::new(false))?
     } else {
@@ -103,7 +140,11 @@ fn main() -> Result<(), String> {
             if capture {
                 cc.egui_ctx.set_pixels_per_point(1.)
             }
-            Ok(Box::new(app::App::neu(&cc.egui_ctx, quelle, grat, bild)))
+            let mut app = app::App::neu(&cc.egui_ctx, quelle, grat, bild);
+            if start {
+                app.startdateien(files)
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| e.to_string())

@@ -72,7 +72,86 @@ fn transform(t: &Table, k: &str, p: P, n: u8) -> Option<P> {
         std::array::from_fn(|i| x[i] * p[0] + y[i] * p[1] + z[i] * p[2]),
     ))
 }
-fn body(t: &Table, id: &str, place: &str, s: f64) -> Option<Vec<(P, P)>> {
+type Mesh = (Vec<(P, P)>, Vec<[P; 3]>);
+fn ring(t: &Table, id: &str) -> Option<Vec<P>> {
+    let (kind, r) = t.get(id)?;
+    let mut pts = match *kind {
+        "IFCPOLYLINE" => refs(r.first()?)
+            .into_iter()
+            .map(|k| point(t, k))
+            .collect::<Option<Vec<_>>>()?,
+        "IFCINDEXEDPOLYCURVE" if r.get(1) == Some(&"$") => coordinates(t, r.first()?)?,
+        _ => return None,
+    };
+    if pts.first() == pts.last() {
+        pts.pop();
+    }
+    (pts.len() >= 3).then_some(pts)
+}
+fn groups(s: &str) -> Option<Vec<&str>> {
+    Some(split(s.strip_prefix('(')?.strip_suffix(')')?, ','))
+}
+fn coordinates(t: &Table, id: &str) -> Option<Vec<P>> {
+    groups(t.get(id)?.1.first()?)?
+        .into_iter()
+        .map(|row| {
+            let f = refs(row);
+            Some([
+                num(f.first()?)?,
+                num(f.get(1)?)?,
+                if f.len() == 3 { num(f[2])? } else { 0. },
+            ])
+        })
+        .collect()
+}
+// Even-odd trapezoid decomposition handles concave loops and inner rings.
+pub(crate) fn prism(rings: Vec<Vec<P>>, delta: P, at: impl Fn(P) -> Option<P>) -> Option<Mesh> {
+    let mut y = vec![];
+    let mut sides = vec![];
+    let mut faces = vec![];
+    let mut edges = vec![];
+    for pts in rings {
+        for (i, &p) in pts.iter().enumerate() {
+            let q = pts[(i + 1) % pts.len()];
+            if p == q {
+                continue;
+            }
+            y.push(p[1]);
+            sides.push((p, q));
+            let (a, b, c, d) = (at(p)?, at(q)?, at(add(q, delta))?, at(add(p, delta))?);
+            edges.extend([(a, b), (a, d), (d, c)]);
+            faces.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    y.sort_by(f64::total_cmp);
+    y.dedup();
+    for band in y.windows(2) {
+        let (lo, hi) = (band[0], band[1]);
+        let mid = (lo + hi) * 0.5;
+        let mut hits = vec![];
+        for &(p, q) in &sides {
+            if (p[1] > mid) == (q[1] > mid) {
+                continue;
+            }
+            let x = |h| p[0] + (h - p[1]) * (q[0] - p[0]) / (q[1] - p[1]);
+            hits.push((x(mid), [x(lo), lo, 0.], [x(hi), hi, 0.]));
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if hits.len() % 2 != 0 {
+            return None;
+        }
+        for pair in hits.chunks_exact(2) {
+            for z in [[0.; 3], delta] {
+                let [a, b, c, d] =
+                    [pair[0].1, pair[1].1, pair[1].2, pair[0].2].map(|p| at(add(p, z)));
+                let (a, b, c, d) = (a?, b?, c?, d?);
+                faces.extend([[a, b, c], [a, c, d]]);
+            }
+        }
+    }
+    Some((edges, faces))
+}
+fn body(t: &Table, id: &str, place: &str, s: f64) -> Option<Mesh> {
     let (kind, v) = t.get(id)?;
     let world = |p| Some(transform(t, place, p, 0)?.map(|x| x * s));
     if *kind == "IFCPOLYLINE" {
@@ -80,83 +159,170 @@ fn body(t: &Table, id: &str, place: &str, s: f64) -> Option<Vec<(P, P)>> {
             .into_iter()
             .map(|k| world(point(t, k)?))
             .collect::<Option<Vec<_>>>()?;
-        return (pts.len() > 1).then(|| pts.windows(2).map(|p| (p[0], p[1])).collect());
+        return (pts.len() > 1).then(|| (pts.windows(2).map(|p| (p[0], p[1])).collect(), vec![]));
     }
-    if *kind == "IFCBLOCK" {
-        let size = [num(v.get(1)?)?, num(v.get(2)?)?, num(v.get(3)?)?];
-        let at = |i: usize| {
-            world(transform(
-                t,
-                v[0],
-                std::array::from_fn(|j| if i & (1 << j) == 0 { 0. } else { size[j] }),
-                0,
-            )?)
-        };
-        let mut edges = vec![];
-        for i in 0..8 {
-            for mask in [1, 2, 4] {
-                if i & mask == 0 {
-                    edges.push((at(i)?, at(i | mask)?))
+    if *kind == "IFCTRIANGULATEDFACESET" && v.get(4) == Some(&"$") {
+        let vertices = coordinates(t, v.first()?)?
+            .into_iter()
+            .map(world)
+            .collect::<Option<Vec<_>>>()?;
+        let mut mesh = Mesh::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for row in groups(v.get(3)?)? {
+            let ix = refs(row)
+                .into_iter()
+                .map(|i| i.parse::<usize>().ok()?.checked_sub(1))
+                .collect::<Option<Vec<_>>>()?;
+            let [a, b, c] = *<&[usize; 3]>::try_from(ix.as_slice()).ok()?;
+            mesh.1
+                .push([*vertices.get(a)?, *vertices.get(b)?, *vertices.get(c)?]);
+            for (i, j) in [(a, b), (b, c), (c, a)] {
+                if seen.insert((i.min(j), i.max(j))) {
+                    mesh.0.push((vertices[i], vertices[j]))
                 }
             }
         }
-        return Some(edges);
+        return Some(mesh);
+    }
+    let rect = |a, b, x, y| {
+        vec![
+            [a, b, 0.],
+            [a + x, b, 0.],
+            [a + x, b + y, 0.],
+            [a, b + y, 0.],
+        ]
+    };
+    if *kind == "IFCBLOCK" {
+        return prism(
+            vec![rect(0., 0., num(v.get(1)?)?, num(v.get(2)?)?)],
+            [0., 0., num(v.get(3)?)?],
+            |p| world(transform(t, v[0], p, 0)?),
+        );
     }
     if *kind != "IFCEXTRUDEDAREASOLID" {
         return None;
     }
     let (profile, r) = t.get(v.first()?)?;
-    let pts = match *profile {
+    let mut loops = vec![];
+    match *profile {
         "IFCRECTANGLEPROFILEDEF" => {
-            let x = num(r.get(3)?)? / 2.;
-            let y = num(r.get(4)?)? / 2.;
-            [[-x, -y, 0.], [x, -y, 0.], [x, y, 0.], [-x, y, 0.]]
-                .into_iter()
-                .map(|p| transform(t, r[2], p, 0))
-                .collect::<Option<Vec<_>>>()?
+            let x = num(r.get(3)?)?;
+            let y = num(r.get(4)?)?;
+            loops.push(
+                rect(-x / 2., -y / 2., x, y)
+                    .into_iter()
+                    .map(|p| transform(t, r[2], p, 0))
+                    .collect::<Option<_>>()?,
+            )
         }
-        "IFCARBITRARYCLOSEDPROFILEDEF" => {
-            let (k, c) = t.get(r.get(2)?)?;
-            if *k != "IFCPOLYLINE" {
-                return None;
+        "IFCARBITRARYCLOSEDPROFILEDEF" | "IFCARBITRARYPROFILEDEFWITHVOIDS" => {
+            loops.push(ring(t, r.get(2)?)?);
+            if *profile == "IFCARBITRARYPROFILEDEFWITHVOIDS" {
+                for inner in refs(r.get(3)?) {
+                    loops.push(ring(t, inner)?)
+                }
             }
-            refs(c.first()?)
-                .into_iter()
-                .map(|k| point(t, k))
-                .collect::<Option<Vec<_>>>()?
         }
         _ => return None,
-    };
-    if pts.len() < 3 {
-        return None;
     }
     let depth = num(v.get(3)?)?;
     let delta = unit(point(t, v[2])?)?.map(|x| x * depth);
-    let at = |p| world(transform(t, v[1], p, 0)?);
-    let mut result = vec![];
-    for (i, &p) in pts.iter().enumerate() {
-        let q = pts[(i + 1) % pts.len()];
-        if p != q {
-            result.extend([
-                (at(p)?, at(q)?),
-                (at(p)?, at(add(p, delta))?),
-                (at(add(p, delta))?, at(add(q, delta))?),
-            ])
-        }
+    prism(loops, delta, |p| world(transform(t, v[1], p, 0)?))
+}
+
+pub(crate) fn wall(o: &mut Objekt, cuts: &[Vec<P>]) -> Option<()> {
+    let edges = &o.kanten;
+    if edges.len() < 12 || edges.len() > 13 {
+        return None;
     }
-    Some(result)
+    let origin = edges[0].0;
+    let sub = |p: P, q: P| std::array::from_fn::<_, 3, _>(|i| p[i] - q[i]);
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let axis = |p: P| {
+        let v = sub(p, origin);
+        Some((unit(v)?, dot(v, v).sqrt()))
+    };
+    let (x, w) = axis(edges[0].1)?;
+    let (z, h) = axis(edges[1].1)?;
+    // The fourth profile vertex lies across the wall from the first.
+    let (y, d) = axis(edges[9].0)?;
+    if dot(x, z).abs() + dot(y, z).abs() + dot(x, y).abs() > 1e-6 {
+        return None;
+    }
+    let rect = |a, b, c, e| vec![[a, b, 0.], [c, b, 0.], [c, e, 0.], [a, e, 0.]];
+    let mut rings = vec![rect(0., 0., w, h)];
+    let mut holes: Vec<[f64; 4]> = vec![];
+    for pts in cuts {
+        if pts.len() != 12 {
+            return None;
+        }
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let local = |p: P| [x, z, y].map(|v| dot(v, sub(p, origin)));
+        for &p in pts {
+            let v = local(p);
+            for i in 0..3 {
+                lo[i] = lo[i].min(v[i]);
+                hi[i] = hi[i].max(v[i]);
+            }
+        }
+        if lo[2] > 1e-6
+            || hi[2] < d - 1e-6
+            || lo[0] < -1e-6
+            || lo[1] < -1e-6
+            || hi[0] > w + 1e-6
+            || hi[1] > h + 1e-6
+        {
+            return None;
+        }
+        for &p in pts {
+            let v = local(p);
+            for i in 0..3 {
+                if (v[i] - lo[i]).abs().min((v[i] - hi[i]).abs()) > 1e-6 {
+                    return None;
+                }
+            }
+        }
+        if holes
+            .iter()
+            .any(|r| lo[0] < r[2] && hi[0] > r[0] && lo[1] < r[3] && hi[1] > r[1])
+        {
+            return None;
+        }
+        holes.push([lo[0], lo[1], hi[0], hi[1]]);
+        rings.push(rect(
+            lo[0].max(0.),
+            lo[1].max(0.),
+            hi[0].min(w),
+            hi[1].min(h),
+        ));
+    }
+    (o.kanten, o.flaechen) = prism(rings, [0., 0., d], |p| {
+        Some(std::array::from_fn(|i| {
+            origin[i] + p[0] * x[i] + p[1] * z[i] + p[2] * y[i]
+        }))
+    })?;
+    Some(())
 }
 pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
-    if !s.contains("IFC4") || !s.contains("ISO-10303-21") {
+    if !s.contains("IFC4") || !s.contains("ISO-10303-21") || !s.contains("END-ISO-10303-21;") {
         return Err("IFC4 STEP erwartet".into());
     }
     let mut t = Table::new();
     for line in split(s, ';') {
-        if let Some((id, r)) = line.trim().split_once('=') {
+        let mut line = line.trim();
+        while line.starts_with("/*") {
+            line = line
+                .split_once("*/")
+                .ok_or("Kommentar unvollständig")?
+                .1
+                .trim()
+        }
+        if let Some((id, r)) = line.split_once('=') {
             if !id.starts_with('#') {
                 continue;
             }
-            let (k, args) = r.split_once('(').ok_or("Ungültige STEP-Zeile")?;
+            let (k, args) = r.trim().split_once('(').ok_or("Ungültige STEP-Zeile")?;
             if t.insert(
                 id.trim(),
                 (
@@ -175,10 +341,15 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
     }
     let mut scale = None;
     let mut floors = BTreeMap::new();
+    let mut props: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
+    let mut voids: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut sills = BTreeMap::new();
     let mut represented = std::collections::BTreeSet::new();
     for &(kind, ref a) in t.values() {
         match kind {
+            "IFCRELVOIDSELEMENT" if a.len() > 5 => {
+                voids.entry(a[4]).or_default().push(a[5]);
+            }
             "IFCPROJECT" => {
                 d.info.projekt = a[0].trim_matches('\'').into();
                 if let Some(("IFCUNITASSIGNMENT", units)) = a.get(8).and_then(|id| t.get(id)) {
@@ -202,6 +373,14 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                 if let Some(("IFCPROPERTYSET", ps)) = t.get(a[5]) {
                     for prop in refs(ps.get(4).unwrap_or(&"$")) {
                         if let Some(("IFCPROPERTYSINGLEVALUE", fields)) = t.get(prop) {
+                            if fields.len() >= 3 {
+                                for obj in refs(a[4]) {
+                                    props.entry(obj).or_default().insert(
+                                        fields[0].trim_matches('\'').into(),
+                                        fields[2].into(),
+                                    );
+                                }
+                            }
                             if fields.first() == Some(&"'SillHeight'")
                                 && fields.get(3) == Some(&"$")
                             {
@@ -232,6 +411,26 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
             _ => {}
         }
     }
+    for (kind, a) in t.values() {
+        if a.len() <= 5 {
+            continue;
+        }
+        if *kind == "IFCRELAGGREGATES" {
+            if let Some(("IFCBUILDINGSTOREY", storey)) = t.get(a[4]) {
+                for child in refs(a[5]) {
+                    floors.insert(
+                        child,
+                        storey.get(2).unwrap_or(&"$").trim_matches(char::from(39)),
+                    );
+                }
+            }
+        }
+        if *kind == "IFCRELVOIDSELEMENT" {
+            if let Some(&level) = floors.get(a[4]) {
+                floors.insert(a[5], level);
+            }
+        }
+    }
     let scale = scale.ok_or("Projekt ohne unterstützte SI-Längeneinheit")?;
     d.info.einheit = if scale == 1. { "m" } else { "mm" }.into();
     for (&id, &(kind, ref a)) in &t {
@@ -245,47 +444,80 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                 d.punkte.insert(id.into(), pt.map(|x| x * scale));
             }
         }
-        if kind == "IFCRELVOIDSELEMENT" {
-            d.warn
-                .push(format!("{id} · Öffnung separat, kein boolescher Abzug"))
+        if kind == "IFCPROJECT" {
+            if let Some(rev) = props.get(id).and_then(|p| p.get("Revision")) {
+                d.info.revision_id = rev.clone();
+            }
+        }
+        if kind == "IFCMAPCONVERSION" && a.len() >= 8 {
+            let map = || {
+                Some([
+                    num(a[2])?,
+                    num(a[3])?,
+                    num(a[4])?,
+                    num(a[5]).unwrap_or(1.),
+                    num(a[6]).unwrap_or(0.),
+                    num(a[7]).unwrap_or(1.),
+                ])
+            };
+            d.info.karte = map();
         }
         if kind == "IFCGEOMETRICREPRESENTATIONCONTEXT" && a.len() > 4 {
+            d.info.nord = a.get(5).and_then(|k| point(&t, k)).map(|p| [p[0], p[1]]);
             d.info.ursprung = transform(&t, a[4], [0.; 3], 0)
                 .ok_or("Weltursprung fehlt")?
                 .map(|x| x * scale);
         }
-        if !matches!(
-            kind,
-            "IFCWALL"
-                | "IFCWALLSTANDARDCASE"
-                | "IFCWINDOW"
-                | "IFCOPENINGELEMENT"
-                | "IFCBUILDINGSTOREY"
-        ) {
+        if !a
+            .get(6)
+            .is_some_and(|k| matches!(t.get(k), Some(("IFCPRODUCTDEFINITIONSHAPE", _))))
+            && !matches!(
+                kind,
+                "IFCWALL"
+                    | "IFCWALLSTANDARDCASE"
+                    | "IFCWINDOW"
+                    | "IFCOPENINGELEMENT"
+                    | "IFCBUILDINGSTOREY"
+            )
+        {
             continue;
         }
         let key = a[0].trim_matches('\'');
-        if key.len() != 22 || key == "$" || d.obj.contains_key(key) {
+        if key.len() != 22
+            || !matches!(key.as_bytes()[0], b'0'..=b'3')
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+            || d.obj.contains_key(key)
+        {
             return Err(format!("GlobalId fehlt oder ist mehrdeutig bei {id}"));
         }
         let mut o = Objekt {
+            eigenschaften: props.remove(id).unwrap_or_default(),
             name: a.get(2).unwrap_or(&"$").trim_matches('\'').into(),
             art: kind.into(),
             ebene: floors.get(id).unwrap_or(&"offen").to_string(),
             ..Default::default()
         };
-        if kind == "IFCWINDOW" {
+        if matches!(kind, "IFCWINDOW" | "IFCDOOR") {
             o.bruestung = sills.get(id).copied().flatten().map(|x| x * scale);
             o.hoehe = a.get(8).and_then(|x| num(x)).map(|x| x * scale);
             o.breite = a.get(9).and_then(|x| num(x)).map(|x| x * scale)
         }
         if let Some(("IFCPRODUCTDEFINITIONSHAPE", v)) = a.get(6).and_then(|id| t.get(id)) {
-            for rep in refs(v.get(2).unwrap_or(&"$")) {
+            let reps = refs(v.get(2).unwrap_or(&"$"));
+            for rep in reps {
                 if let Some(("IFCSHAPEREPRESENTATION", r)) = t.get(rep) {
                     represented.insert(rep);
+                    if r.get(1) == Some(&"'Axis'") && kind.starts_with("IFCWALL") {
+                        continue;
+                    }
                     for b in refs(r.get(3).unwrap_or(&"$")) {
                         match body(&t, b, a[5], scale) {
-                            Some(edges) => o.kanten.extend(edges),
+                            Some((edges, faces)) => {
+                                o.kanten.extend(edges);
+                                o.flaechen.extend(faces)
+                            }
                             None => d.warn.push(format!(
                                 "{key} · {b} {} ausgelassen",
                                 t.get(b).map_or("unbekannt", |v| v.0)
@@ -300,6 +532,21 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
         }
         d.obj.insert(key.into(), o);
     }
+    for (host, cuts) in voids {
+        let key = |id: &str| t.get(id).map(|a| a.1[0].trim_matches('\'').to_string());
+        let Some(k) = key(host) else { continue };
+        let rings = cuts
+            .iter()
+            .map(|c| {
+                d.obj
+                    .get(&key(c)?)
+                    .map(|o| o.kanten.iter().map(|e| e.0).collect())
+            })
+            .collect::<Option<Vec<Vec<P>>>>();
+        if rings.and_then(|r| wall(d.obj.get_mut(&k)?, &r)).is_none() {
+            d.warn.push(format!("{k} · Öffnungen nicht abgezogen. Wand oder Aussparungen außerhalb des Rechteckprofils."))
+        }
+    }
     for (id, (k, v)) in &t {
         if *k == "IFCSHAPEREPRESENTATION" && !represented.contains(id) {
             d.warn.push(format!(
@@ -312,4 +559,40 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
         return Err("Keine unterstützten IFC-Objekte".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fensterausschnitt() {
+        let block = |x, y, z, w, d, h| {
+            prism(
+                vec![vec![
+                    [x, y, z],
+                    [x + w, y, z],
+                    [x + w, y + d, z],
+                    [x, y + d, z],
+                ]],
+                [0., 0., h],
+                |[a, b, c]| Some([a, b, c]),
+            )
+            .unwrap()
+        };
+        let (kanten, flaechen) = block(0., 0., 0., 5., 0.3, 3.);
+        let mut obj = Objekt {
+            kanten,
+            flaechen,
+            ..Default::default()
+        };
+        let cut = block(1., -0.01, 0.8, 1.5, 0.32, 2.);
+        wall(&mut obj, &[cut.0.iter().map(|p| p.0).collect()]).unwrap();
+        let mut area = 0.;
+        for [a, b, c] in obj.flaechen {
+            if [a, b, c].iter().all(|p| p[1].abs() < 1e-8) {
+                area += ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])).abs() / 2.
+            }
+        }
+        assert!((area - 12.).abs() < 1e-7, "{area}");
+    }
 }

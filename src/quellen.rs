@@ -7,19 +7,60 @@ use std::{
 };
 pub type R<T> = Result<T, String>;
 pub type P = [f64; 3];
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Objekt {
     pub name: String,
     pub art: String,
     pub ebene: String,
+    pub flaechen: Vec<[P; 3]>,
+    pub eigenschaften: BTreeMap<String, String>,
     pub kanten: Vec<(P, P)>,
     pub breite: Option<f64>,
     pub hoehe: Option<f64>,
     pub bruestung: Option<f64>,
     pub daten: String,
 }
+impl Objekt {
+    pub fn gleiche_geometrie(&self, other: &Self) -> bool {
+        let punkt = |p: &P, q: &P| p.iter().zip(q).all(|(a, b)| (a - b).abs() <= 1e-7);
+        self.kanten.len() == other.kanten.len()
+            && self
+                .kanten
+                .iter()
+                .zip(&other.kanten)
+                .all(|((a, b), (c, d))| punkt(a, c) && punkt(b, d))
+            && self.flaechen.len() == other.flaechen.len()
+            && self
+                .flaechen
+                .iter()
+                .flatten()
+                .zip(other.flaechen.iter().flatten())
+                .all(|(a, b)| punkt(a, b))
+    }
+}
+impl PartialEq for Objekt {
+    fn eq(&self, other: &Self) -> bool {
+        let mass = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(x), Some(y)) => (x - y).abs() <= 1e-7,
+            _ => a == b,
+        };
+        self.name == other.name
+            && self.art == other.art
+            && self.ebene == other.ebene
+            && self.daten == other.daten
+            && self.eigenschaften == other.eigenschaften
+            && mass(self.breite, other.breite)
+            && mass(self.hoehe, other.hoehe)
+            && mass(self.bruestung, other.bruestung)
+            && self.gleiche_geometrie(other)
+    }
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Quelle {
+    #[serde(default)]
+    pub karte: Option<[f64; 6]>,
+    #[serde(default)]
+    pub nord: Option<[f64; 2]>,
     pub modell: String,
     pub revision_id: String,
     pub intern: String,
@@ -80,6 +121,36 @@ impl Datei {
                 d.info.modell = feld("modelId");
                 d.info.revision_id = feld("revisionId");
                 d.info.snapshot = feld("snapshotHash");
+                let house = &kopf["book"]["house"];
+                let datum = &house["datum"];
+                let ground = datum["ground"].as_u64().unwrap_or(0) as usize;
+                let z = |ix: usize| -> Option<f64> {
+                    let mut h = datum["offset"].as_f64().unwrap_or(0.);
+                    if ground > 511 {
+                        return None;
+                    }
+                    for j in ix.min(ground)..ix.max(ground) {
+                        let levels = &house["levels"];
+                        let plate = &levels[j + 1]["plate"];
+                        let dz = levels[j]["clear"].as_f64()?
+                            + plate["slab"].as_f64()?
+                            + plate["finish"].as_f64()?;
+                        h += if ix >= ground { dz } else { -dz }
+                    }
+                    Some(h)
+                };
+                let sill: BTreeMap<_, _> = bild
+                    .rows
+                    .iter()
+                    .filter_map(|(k, r)| {
+                        Some((
+                            k.clone(),
+                            serde_json::from_slice::<serde_json::Value>(&r.payload).ok()?["item"]
+                                ["sill"]
+                                .as_f64()?,
+                        ))
+                    })
+                    .collect();
                 let daten: BTreeMap<_, _> = bild
                     .rows
                     .iter()
@@ -90,22 +161,97 @@ impl Datei {
                 d.info.revision = plan.bezug.revision;
                 d.info.intern = plan.bezug.digest;
                 d.info.einheit = "m".into();
+                let mut cuts: BTreeMap<String, Vec<Vec<P>>> = BTreeMap::new();
+                let walls: BTreeMap<_, _> = plan
+                    .teile
+                    .iter()
+                    .filter(|t| t.art == "Wand")
+                    .map(|t| (t.token.clone(), t.dicke))
+                    .collect();
                 for t in plan.teile {
-                    let a = [t.a.x, t.a.y, 0.];
-                    let b = [t.b.x, t.b.y, 0.];
+                    let floor = z(t.geschoss);
+                    let basis = floor.unwrap_or(0.);
+                    let a = [t.a.x, -t.a.y, basis];
+                    let b = [t.b.x, -t.b.y, basis];
+                    let cut = matches!(t.art.as_str(), "Fenster" | "Tür");
+                    let bruestung = if cut {
+                        sill.get(&t.token).copied()
+                    } else {
+                        None
+                    };
+                    let mut kanten = vec![(a, b)];
+                    let mut flaechen = vec![];
+                    if floor.is_none() {
+                        d.warn
+                            .push(format!("{} · Geschosshöhe offen, nur Zeichnung", t.token));
+                    } else if t.art == "Wand" || cut {
+                        let len = t.laenge();
+                        if t.dicke > 0. && t.hoehe > 0. && len > 0. && (!cut || bruestung.is_some())
+                        {
+                            let x = (b[0] - a[0]) / len;
+                            let y = (b[1] - a[1]) / len;
+                            let at = |[u, v, w]: P| {
+                                Some([
+                                    a[0] + x * u - y * v,
+                                    a[1] + y * u + x * v,
+                                    basis + bruestung.unwrap_or(0.) + w,
+                                ])
+                            };
+                            let shape = |width: f64| {
+                                crate::ifc::prism(
+                                    vec![vec![
+                                        [0., -width / 2., 0.],
+                                        [len, -width / 2., 0.],
+                                        [len, width / 2., 0.],
+                                        [0., width / 2., 0.],
+                                    ]],
+                                    [0., 0., t.hoehe],
+                                    at,
+                                )
+                            };
+                            if let Some(mesh) = shape(t.dicke) {
+                                (kanten, flaechen) = mesh
+                            }
+                            if let Some(host) = &t.bezug {
+                                if let Some(width) = walls.get(host) {
+                                    if let Some((e, _)) = shape(*width) {
+                                        cuts.entry(host.clone())
+                                            .or_default()
+                                            .push(e.iter().map(|p| p.0).collect())
+                                    }
+                                }
+                            }
+                        } else {
+                            d.warn.push(format!(
+                                "{} · Körpermaße unvollständig, nur Zeichnung",
+                                t.token
+                            ))
+                        }
+                    }
                     d.obj.insert(
                         t.token.clone(),
                         Objekt {
                             name: t.token.clone(),
                             art: t.art.clone(),
                             ebene: plan.ebenen[t.geschoss].clone(),
-                            kanten: vec![(a, b)],
+                            kanten,
+                            flaechen,
+                            bruestung,
                             breite: matches!(t.art.as_str(), "Fenster" | "Tür").then(|| t.laenge()),
                             hoehe: (t.hoehe > 0.).then_some(t.hoehe),
                             daten: format!("{:?} {}", t.bezug, daten[&t.token]),
                             ..Default::default()
                         },
                     );
+                }
+                for (k, points) in cuts {
+                    if d.obj
+                        .get_mut(&k)
+                        .and_then(|o| crate::ifc::wall(o, &points))
+                        .is_none()
+                    {
+                        d.warn.push(format!("{k} · Öffnung nicht abgezogen"))
+                    }
                 }
             }
             "ifc" if !pdf => {
