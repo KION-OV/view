@@ -1,0 +1,52 @@
+[
+  {
+    "code": "VIEW-01",
+    "product": "KIONOV.view",
+    "title": "Dateien und Koordinaten",
+    "detail": "IFC-Struktur und PDF-Katalog im Hintergrund lesen. Einheiten, Weltursprung und lokale Darstellungsverschiebung speichern.",
+    "accept": "Eine Testkante von 3 m misst bei Eingabe in Metern und Millimetern jeweils 3 m. Ein nicht unterstützter Körper erscheint in der Warnliste.",
+    "source": "PLAN · modelView",
+    "order": 1,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "VIEW-02",
+    "product": "KIONOV.view",
+    "title": "Objekt und Schnitt",
+    "detail": "Auswahl über Objektkennung und Modellbaum koppeln. Kamera, Geschoss, Schnittebenen und verdeckte Bauteile sichern.",
+    "accept": "Nach Schließen und Öffnen erscheint F-21 im selben Schnitt. Eine Datei mit gleichem Namen und anderem Hash verhindert das stille Wiederherstellen.",
+    "source": "PLAN · modelView",
+    "order": 2,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "VIEW-03",
+    "product": "KIONOV.view",
+    "title": "Maß und Kalibrierung",
+    "detail": "An Modellkanten einrasten. Bei PDF pro Seite die bekannte Referenzstrecke inklusive Drehung ablegen.",
+    "accept": "Ohne Kalibrierung gibt es kein metrisches PDF-Maß. Nach Kalibrierung einer 4-m-Strecke misst deren Hälfte 2 m.",
+    "source": "PLAN · modelView",
+    "order": 3,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "VIEW-04",
+    "product": "KIONOV.view",
+    "title": "Astra-Vergleich",
+    "detail": "Alte und neue Breite aus derselben fachlichen Eigenschaft lesen. Brüstung und Höhe getrennt vergleichen.",
+    "accept": "1,20 auf 1,50 m bei 2,00 m Höhe ergibt +0,60 m² rechteckige Öffnungsfläche. Zwei passende Kandidaten stoppen die Zuordnung.",
+    "source": "PLAN · modelView",
+    "order": 4,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "VIEW-05",
+    "product": "KIONOV.view",
+    "title": "Weitergabe",
+    "detail": "Lokales Ansichtspaket ohne automatische Modellduplikate erzeugen und mit identischen Quelldateien neu laden.",
+    "accept": "Ein zweiter Rechner zeigt den gespeicherten Blick. Ohne Quelle ist deren Zuordnung erforderlich. Die Originaldateien bleiben bytegleich.",
+    "source": "PLAN · modelView",
+    "order": 5,
+    "state": "Vorgeschlagen"
+  }
+]
