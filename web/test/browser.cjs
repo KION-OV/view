@@ -115,7 +115,10 @@ async function test() {
     const p = await page(1);
     for (const i of [0, 1]) {
       await p.click("#cde");
-      await p.locator("#content button").nth(i * 2).click();
+      await p
+        .locator("#content button")
+        .nth(i * 2)
+        .click();
       await p.waitForSelector("#dialog", { state: "hidden" });
     }
     await p.keyboard.press("Control+k");
@@ -123,9 +126,26 @@ async function test() {
     await p.keyboard.press("Enter");
     assert.match(await p.innerText("#detail"), /\+0,60 m²/);
     await p.keyboard.press("Escape");
-    await p.fill("#question", "isoliere F-21");
-    await p.click("#ask");
-    await p.click("#apply");
+    if (process.env.KIONOV_LLM_PORT) {
+      await p.fill(
+        "#question",
+        "Wie hat sich das Fenster gegenüber der vorigen Fassung verändert? Ich möchte beide Versionen direkt nebeneinander prüfen.",
+      );
+      await p.click("#ask");
+      await p.waitForSelector("#ask:enabled", { timeout: 330000 });
+      const reply = await p.innerText("#proposal");
+      console.log(reply);
+      assert.match(reply, /vergleich/i);
+      assert.match(reply, /Geändert 1/);
+      assert.equal(await p.innerText("#count"), "2");
+      assert.match(reply, /Höhe\s+2,00 m → 2,00 m/);
+      await p.click("#apply");
+      await p.waitForFunction(
+        () => document.querySelector("#count").textContent === "1",
+      );
+    } else {
+      await p.click("#isolate");
+    }
     assert.equal(await p.innerText("#count"), "1");
     await p.click("#undo");
     assert.equal(await p.innerText("#count"), "2");
@@ -160,7 +180,7 @@ async function test() {
     assert.equal(await b.innerText("#count"), "0");
     assert.deepEqual(errors, []);
     console.log(
-      "OK · A/B, Öffnungsfläche, Suche, Astra-Regel, Rücknahme, drei Breiten, zweiter Zugriff und Widerruf",
+      "OK · A/B, Öffnungsfläche, Suche, Auswahl, Rücknahme, drei Breiten, zweiter Zugriff und Widerruf",
     );
   } finally {
     await browser?.close();

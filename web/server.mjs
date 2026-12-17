@@ -80,7 +80,7 @@ async function worker(args, input = "") {
   try {
     const child = spawn(exe, ["--web", ...args], {
       windowsHide: true,
-      timeout: 90000,
+      timeout: args[0] === "astra" ? 310000 : 90000,
       env: {
         PATH: env.PATH,
         SystemRoot: env.SystemRoot,
@@ -104,7 +104,9 @@ async function worker(args, input = "") {
       ]);
       check(
         code === 0 && out.length,
-        "Lesen fehlgeschlagen. Format, Modell und lokale Werkzeuge prüfen.",
+        args[0] === "astra"
+          ? "Das lokale Modell ist nicht erreichbar oder lieferte keinen gültigen Vorschlag."
+          : "Lesen fehlgeschlagen. Format, Modell und lokale Werkzeuge prüfen.",
       );
       return out;
     } finally {
@@ -219,13 +221,26 @@ async function action(q, api, person) {
       ai: !!env.KIONOV_LLM_PORT,
       projects: local ? [] : (await api({ op: "liste" })).projekte,
     };
-  if (q.op === "astra")
-    return JSON.parse(
+  if (q.op === "astra") {
+    check(env.KIONOV_LLM_PORT, "Kein lokales Modell konfiguriert.");
+    const guard = async () => {
+      if (q.key || q.refs?.some(Boolean)) {
+        check(!local);
+        const refs = q.key ? stored(q.key, person).refs : q.refs;
+        check(equal(refs, q.refs));
+        await verify(api, refs);
+      }
+    };
+    await guard();
+    const result = JSON.parse(
       await worker(
         ["astra"],
         JSON.stringify({ frage: q.frage, kontext: q.kontext }),
       ),
     );
+    await guard();
+    return result;
+  }
   check(!local);
   if (q.op === "list")
     return { rows: await register(api, q.id, q.z), share: allow(person, q.id) };

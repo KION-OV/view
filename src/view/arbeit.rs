@@ -149,6 +149,7 @@ impl View {
             .copied()
             .unwrap_or_default();
         Objekt {
+            art: o.art.clone(),
             breite: v[0].or(o.breite).filter(|x| *x > 0.),
             hoehe: v[1].or(o.hoehe).filter(|x| *x > 0.),
             bruestung: v[2].or(o.bruestung),

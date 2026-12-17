@@ -121,7 +121,11 @@ async function request(path, body) {
           : "application/octet-stream",
     },
     body,
-    signal: AbortSignal.timeout(110000),
+    signal: AbortSignal.timeout(
+      typeof body === "string" && body.startsWith('{"op":"astra"')
+        ? 325000
+        : 110000,
+    ),
   });
   if (res.headers.get("content-type") === "image/png")
     return createImageBitmap(await res.blob());
@@ -163,6 +167,7 @@ async function read(source, slot, page = 0, rs = refs(), saved = key) {
 }
 function forget() {
   generation++;
+  resetChat();
   drag = null;
   sources = [null, null, null];
   key = "";
@@ -185,6 +190,8 @@ function forget() {
 }
 const discard = () => !dirty || confirm("Ungesicherte Ansicht verwerfen?");
 function cancel() {
+  turn++;
+  $("#ask").disabled = false;
   start = tool = null;
   proposal = null;
   $("#apply").disabled = true;
@@ -545,6 +552,7 @@ async function load(i, s) {
         );
       }
     }
+    resetChat();
     sources[i] = { ...s, ...result };
     if (!s.ref && result.info.format !== "kplan") result.info.revision = s.name;
     v = fresh();
@@ -792,109 +800,246 @@ window.onbeforeunload = (e) => {
     e.returnValue = true;
   }
 };
+let conversation = [],
+  turn = 0;
+function resetChat() {
+  conversation = [];
+  $("#chat").textContent = "";
+  $("#question").value = "";
+  cancel();
+}
+function answer(frage, antwort, vorschlag) {
+  conversation.push({ frage, antwort, vorschlag });
+  conversation = conversation.slice(-4);
+  $("#chat").textContent = conversation
+    .map((x) => "Du · " + x.frage + "\nAstra · " + x.antwort)
+    .join("\n\n");
+  $("#question").value = "";
+  $("#proposal").textContent = antwort;
+}
+function context(frage) {
+  const groups = new Map(),
+    q = frage.toLowerCase();
+  for (const row of rows) {
+    const o = row.B || row.A;
+    const k = JSON.stringify([o.art, o.ebene]);
+    if (!groups.has(k))
+      groups.set(k, { art: o.art, geschoss: o.ebene, anzahl: 0 });
+    groups.get(k).anzahl++;
+  }
+  const rank = (r) =>
+    r.id === v.id
+      ? 0
+      : q.includes(r.id.toLowerCase()) ||
+          (r.name && q.includes(r.name.toLowerCase()))
+        ? 1
+        : visible(r)
+          ? 2
+          : 3;
+  const values = (o) =>
+    o ? { breite: o.breite, hoehe: o.hoehe, bruestung: o.bruestung } : null;
+  return {
+    auswahl: v.id,
+    gruppen: [...groups.values()].slice(0, 128),
+    anzahl: rows.length,
+    objekte: [...rows]
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, 32)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        art: (r.B || r.A).art,
+        geschoss: (r.B || r.A).ebene,
+        status: r.diff,
+        A: values(r.A),
+        B: values(r.B),
+      })),
+    masse: "Breite, Höhe, Brüstung in m",
+    vergleich: !!(sources[0] && sources[1]),
+    staende: sources.slice(0, 2).map((s) => s?.info.revision),
+    geschoss: v.floor,
+    schnitt: v.cut,
+    pdf_seiten: sources[2]?.info.seiten,
+    seite: v.page,
+    verlauf: conversation,
+  };
+}
+function prepare(t) {
+  const a = t.aktion;
+  check(
+    [
+      "vergleich",
+      "isolieren",
+      "zeigen",
+      "ausblenden",
+      "grundriss",
+      "schnitt",
+      "pdf",
+      "alles",
+    ].includes(a),
+  );
+  if (a === "pdf") {
+    check(
+      Number.isInteger(t.seite) &&
+        t.seite >= 1 &&
+        t.seite <= sources[2]?.info.seiten,
+      "Welche vorhandene PDF-Seite möchtest du öffnen?",
+    );
+    return { t, text: "PDF · Seite " + t.seite };
+  }
+  if (a === "vergleich")
+    check(
+      sources[0] && sources[1],
+      "Welche zweite Fassung möchtest du öffnen?",
+    );
+  const hits = rows.filter((r) => {
+    const o = r.B || r.A;
+    return (
+      a === "alles" ||
+      ((!t.kennung || r.id === t.kennung) &&
+        (!t.art || o.art === t.art) &&
+        (!t.geschoss || o.ebene === t.geschoss))
+    );
+  });
+  check(
+    hits.length,
+    "Keine passenden Bauteile. Welches Geschoss und welche Bauteilart meinst du?",
+  );
+  check(
+    a === "alles" || t.ziel !== "einzeln" || hits.length === 1,
+    "Welches dieser Bauteile meinst du? " +
+      hits
+        .slice(0, 4)
+        .map((r) => r.name + " (" + (r.B || r.A).ebene + ")")
+        .join(", "),
+  );
+  let text = [
+    a,
+    t.art,
+    t.geschoss,
+    hits.length === 1 ? "1 Bauteil" : hits.length + " Bauteile",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (a === "schnitt") {
+    check(
+      ["X", "Y", "Z"].includes(t.achse) &&
+        Number.isFinite(t.wert) &&
+        Math.abs(t.wert) < 1e9 &&
+        t.einheit === "m",
+      "An welcher Position soll ich schneiden?",
+    );
+    text += "\n" + t.achse + " = " + fmt(t.wert);
+  }
+  if (a === "vergleich")
+    text +=
+      "\n" +
+      ["Geändert", "Neu", "Entfallen", "Gleich"]
+        .map(
+          (label) => label + " " + hits.filter((x) => x.diff === label).length,
+        )
+        .join(" · ");
+  if (hits.length === 1) text += "\n" + detail(hits[0]);
+  return { t, text, ids: new Set(hits.map((r) => r.id)) };
+}
+$("#resetChat").onclick = resetChat;
 $("#question").oninput = cancel;
+$("#question").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("#ask").click();
+  }
+};
 $("#ask").onclick = run(async () => {
   cancel();
   const frage = $("#question").value.trim(),
-    r = selected(),
     snapshot = JSON.stringify(v),
-    g = generation;
-  check(frage || r, "Bauteil auswählen oder Frage eingeben.");
-  let t;
-  if (user.ai && frage) {
-    $("#proposal").textContent = "Lokales Modell arbeitet …";
-    const context = rows
-      .filter(visible)
-      .sort(
-        (a, b) =>
-          Number(
-            b === r || frage.toLowerCase().includes(b.name.toLowerCase()),
-          ) -
-          Number(a === r || frage.toLowerCase().includes(a.name.toLowerCase())),
-      )
-      .slice(0, 40);
-    t = await api({
+    step = turn;
+  check(user && sources.some(Boolean), "Bitte zuerst eine Quelle öffnen.");
+  check(
+    frage.length > 0 && frage.length <= 2000,
+    "Bitte eine Frage mit höchstens 2000 Zeichen eingeben.",
+  );
+  check(
+    user.ai,
+    "Lokales Modell nicht eingerichtet. Die manuelle Bedienung bleibt verfügbar.",
+  );
+  $("#proposal").textContent = "Lokales Modell arbeitet …";
+  $("#ask").disabled = true;
+  const stale = () => step !== turn || snapshot !== JSON.stringify(v);
+  try {
+    await recheckBridge(refs());
+    if (stale()) return;
+    const t = await api({
       op: "astra",
       frage,
-      kontext: {
-        objekte: context.map((x) => ({
-          id: x.id,
-          name: x.name,
-          vergleich: detail(x).slice(0, 500),
-        })),
-        auswahl: v.id,
-        schnitt: v.cut,
-        seiten: sources[2]?.info.seiten,
-      },
+      kontext: context(frage),
+      refs: refs(),
+      key,
     });
-    check(
-      g === generation &&
-        snapshot === JSON.stringify(v) &&
-        frage === $("#question").value.trim(),
-      "Ansicht geändert. Bitte neu anfragen.",
-    );
-  } else {
-    const q = frage.toLowerCase(),
-      matches = rows.filter(
-        (x) =>
-          q &&
-          (q.includes(x.id.toLowerCase()) ||
-            (x.name && q.includes(x.name.toLowerCase()))),
-      );
-    check(matches.length <= 1, "Mehrere Treffer. Bauteil eindeutig auswählen.");
-    const target = matches[0] || r;
-    check(target, "Bitte eine Kennung wählen.");
-    const aktion = q.includes("ausblend")
-      ? "ausblenden"
-      : q.includes("isolier")
-        ? "isolieren"
-        : q.includes("grundriss")
-          ? "grundriss"
-          : "vergleich";
-    t = {
-      aktion,
-      kennung: target.id,
-      begruendung: "Lokale Regel · " + detail(target),
-    };
+    if (stale()) return;
+    if (t.aktion === "offen") {
+      answer(frage, t.begruendung, t);
+      return;
+    }
+    try {
+      const result = prepare(t);
+      answer(frage, t.begruendung + "\n" + result.text, t);
+      proposal = result;
+      $("#apply").disabled = false;
+    } catch (e) {
+      answer(frage, e.message, null);
+    }
+  } catch (e) {
+    if (!stale())
+      $("#proposal").textContent =
+        e.message + " Die manuelle Bedienung bleibt verfügbar.";
+  } finally {
+    if (step === turn) $("#ask").disabled = false;
   }
-  $("#proposal").textContent = [
-    t.aktion,
-    t.kennung,
-    t.z == null ? "" : fmt(t.z),
-    t.seite ? "Seite " + t.seite : "",
-    t.begruendung,
-  ].join(" ");
-  if (t.aktion === "offen") return;
-  check(!t.kennung || rows.some((x) => x.id === t.kennung));
-  check(!["isolieren", "ausblenden"].includes(t.aktion) || t.kennung);
-  if (t.aktion === "schnitt") check(Number.isFinite(t.z));
-  if (t.aktion === "pdf")
-    check(t.seite >= 1 && t.seite <= sources[2]?.info.seiten);
-  if (t.aktion === "vergleich")
-    check(sources[0] && sources[1], "Beide Stände für Vergleich öffnen.");
-  proposal = t;
-  $("#apply").disabled = false;
 });
-$("#apply").onclick = () =>
+$("#apply").onclick = run(async () => {
+  const current = proposal;
+  if (!current) return;
+  if (refs().some(Boolean)) {
+    await recheckBridge(refs());
+    await api({ op: "verify", refs: refs(), key });
+  }
+  if (current !== proposal) return;
+  const { t, ids } = prepare(current.t);
   change(() => {
-    const t = proposal;
-    if (t.kennung) v.id = t.kennung;
-    v.mode = t.aktion === "pdf" ? "PDF" : "AB";
-    if (t.aktion === "isolieren") isolate();
-    if (t.aktion === "ausblenden") v.hidden.push(v.id);
-    if (t.aktion === "grundriss") {
+    const a = t.aktion;
+    if (a === "pdf") {
+      v.mode = "PDF";
+      v.page = t.seite;
+      v.pan = [0, 0];
+      return;
+    }
+    v.mode = sources[0] && sources[1] ? "AB" : sources[0] ? "A" : "B";
+    if (a === "ausblenden") {
+      v.hidden = [...new Set([...v.hidden, ...ids])];
+      v.only = "";
+      return;
+    }
+    if (t.ziel !== "gesamt" || a === "alles" || a === "vergleich") {
+      v.only = "";
+      v.floor = "Alle Geschosse";
+      v.diff = "Alle";
+      v.id = ids.size === 1 && a !== "alles" ? [...ids][0] : "";
+      v.hidden =
+        a === "alles" || (a === "zeigen" && ids.size === 1)
+          ? []
+          : rows.filter((r) => !ids.has(r.id)).map((r) => r.id);
+    }
+    if (a === "grundriss") {
       v.pitch = Math.PI / 2;
       v.yaw = 0;
     }
-    if (t.aktion === "schnitt") v.cut[2] = t.z;
-    if (t.aktion === "pdf") v.page = t.seite;
-    if (t.aktion === "vergleich") {
-      v.only = "";
-      v.hidden = [];
-      v.diff = "Alle";
-      v.floor = "Alle Geschosse";
-    }
+    if (a === "schnitt") v.cut["XYZ".indexOf(t.achse)] = t.wert;
+    else v.cut = [null, null, null];
+    fit(v, items());
   });
+});
 function restore(view) {
   const vec = (x, n) =>
     Array.isArray(x) && x.length === n && x.every(Number.isFinite);
@@ -942,6 +1087,7 @@ function restore(view) {
     used.add(a);
     used.add(b);
   }
+  resetChat();
   v = view;
   index();
   history = [];
@@ -1223,8 +1369,8 @@ async function enter() {
     }
     $("#cde").disabled = user.local;
     $("#model").textContent = user.ai
-      ? "Lokale KI · Werkzeugvorschlag prüfen"
-      : "Lokale Regeln · Vergleich, isolieren, ausblenden oder Grundriss. KI nicht eingerichtet.";
+      ? "Lokale KI · Vorschlag prüfen und bei Bedarf im Gespräch korrigieren."
+      : "Lokales Modell nicht eingerichtet. Vergleich und manuelle Werkzeuge bleiben verfügbar.";
     $("#intro").textContent =
       "IFC, PLAN und PDF · Verarbeitung " +
       (user.local ? "auf diesem Gerät" : "auf dem VIEW-Server");

@@ -109,14 +109,19 @@
         </div>
         <h3>✧ Astra</h3>
         <p id="model"></p>
+        <details>
+          <summary>Gespräch</summary>
+          <p id="chat"></p>
+          <button id="resetChat">Gespräch zurücksetzen</button>
+        </details>
         <textarea
           id="question"
           placeholder="Was möchtest du prüfen?"
           aria-label="Frage an Astra"
         ></textarea>
-        <button id="ask">Vorschau</button
+        <button id="ask">Astra fragen</button
         ><button id="apply" class="primary" disabled>Übernehmen</button>
-        <p id="proposal"></p>
+        <p id="proposal" role="status"></p>
         <details>
           <summary>Quellen und Warnungen</summary>
           <pre id="report"></pre>
