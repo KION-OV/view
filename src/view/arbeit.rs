@@ -67,6 +67,9 @@ impl View {
         self.daten[slot].as_ref()?.obj.get(&key[1..])
     }
     pub(super) fn validiere(&self, b: &Blick) -> R<()> {
+        if !crate::schnitt::valid([b.x, b.y, b.schnitt]) {
+            return Err("Schnittposition außerhalb des Projektbereichs".into());
+        }
         if b.seite == 0
             || b.seite > self.daten[2].as_ref().map_or(1, |d| d.info.seiten)
             || b.pdf && self.daten[2].is_none()

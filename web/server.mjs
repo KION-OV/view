@@ -221,8 +221,9 @@ async function action(q, api, person) {
       ai: !!env.KIONOV_LLM_PORT,
       projects: local ? [] : (await api({ op: "liste" })).projekte,
     };
-  if (q.op === "astra") {
-    check(env.KIONOV_LLM_PORT, "Kein lokales Modell konfiguriert.");
+  if (q.op === "astra" || q.op === "sections") {
+    if (q.op === "astra")
+      check(env.KIONOV_LLM_PORT, "Kein lokales Modell konfiguriert.");
     const guard = async () => {
       if (q.key || q.refs?.some(Boolean)) {
         check(!local);
@@ -232,12 +233,20 @@ async function action(q, api, person) {
       }
     };
     await guard();
-    const result = JSON.parse(
-      await worker(
-        ["astra"],
-        JSON.stringify({ frage: q.frage, kontext: q.kontext }),
-      ),
-    );
+    const result =
+      q.op === "sections"
+        ? JSON.parse(
+            await worker(
+              ["sections"],
+              JSON.stringify({ planes: q.planes, objects: q.objects }),
+            ),
+          )
+        : JSON.parse(
+            await worker(
+              ["astra"],
+              JSON.stringify({ frage: q.frage, kontext: q.kontext }),
+            ),
+          );
     await guard();
     return result;
   }
@@ -344,7 +353,7 @@ const server = http.createServer(async (req, res) => {
     check(
       req.method === "POST" &&
         req.headers.origin === origin &&
-        ["/api", "/import"].includes(path),
+        ["/api", "/import", "/sections"].includes(path),
     );
     const cookie = req.headers.cookie;
     const { person } = local
@@ -359,7 +368,9 @@ const server = http.createServer(async (req, res) => {
             Number(url.searchParams.get("page")),
           )
         : await action(
-            JSON.parse(await bytes(req, 262144)),
+            path === "/sections"
+              ? { ...JSON.parse(await bytes(req, 100000000)), op: "sections" }
+              : JSON.parse(await bytes(req, 262144)),
             (q) => gate(cookie, "/api", q),
             person,
           );

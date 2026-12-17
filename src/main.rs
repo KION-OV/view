@@ -12,6 +12,7 @@ mod plan;
 mod planauftrag;
 mod profil;
 mod quellen;
+mod schnitt;
 mod view;
 mod web;
 

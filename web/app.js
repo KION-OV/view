@@ -270,6 +270,184 @@ function visible(r) {
     (v.diff === "Alle" || r.diff === v.diff)
   );
 }
+// Results belong to one immutable pair of sources and three clipping planes.
+// Discard late replies on source changes, undo, revocation or a new section.
+let cuts = null;
+const positionOK = (x) =>
+  x === null || (Number.isFinite(x) && Math.abs(x) < 1e9);
+const metric = (x) =>
+  x.toLocaleString("de-DE", {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 6,
+  });
+const area = (x) => metric(x) + " m²";
+function reportCuts() {
+  const el = $("#sections");
+  el.replaceChildren();
+  if (!cuts) return;
+  node("h3", "Schnittflächen", el);
+  if (cuts.busy) {
+    node("p", "Konturen werden berechnet …", el);
+    return;
+  }
+  if (cuts.error) {
+    node("p", cuts.error, el);
+    button(
+      "Erneut berechnen",
+      () => {
+        cuts = null;
+        render();
+      },
+      el,
+    );
+    return;
+  }
+  const row = selected(),
+    values = [[], []];
+  if (cuts.warnings)
+    node("p", cuts.warnings + " Objekte ohne eindeutige Körperauswertung", el);
+  if (!row) {
+    node("p", "Für Flächen und Kanten ein Bauteil auswählen.", el);
+    return;
+  }
+  node(
+    "p",
+    "Orange zeigt die geschnittene Fläche nach Begrenzung durch alle aktiven Ebenen.",
+    el,
+  );
+  for (const [i, side] of ["A", "B"].entries()) {
+    const o = row[side];
+    if (!o) continue;
+    node("b", side + " · " + sources[i].info.revision, el);
+    for (const s of cuts.results.get(o) || []) {
+      const plane = "XYZ"[s.axis] + " = " + metric(s.level) + " m";
+      if (s.net == null) {
+        node(
+          "p",
+          plane + " · " + (s.warning || "Keine durchtrennte Fläche"),
+          el,
+        );
+        continue;
+      }
+      values[i][s.axis] = s.net;
+      node(
+        "p",
+        plane +
+          "\nBrutto " +
+          area(s.gross) +
+          "\nÖffnungen −" +
+          area(s.openings) +
+          "\nNetto " +
+          area(s.net),
+        el,
+      );
+      for (const [j, r] of s.rings.entries()) {
+        const block = node("details", "", el);
+        node(
+          "summary",
+          (r.hole ? "Öffnung " : "Außenkontur ") +
+            (j + 1) +
+            " · " +
+            area(r.area),
+          block,
+        );
+        node("p", "Umfang " + metric(r.perimeter) + " m", block);
+        block.ontoggle = () => {
+          if (!block.open || block.querySelector("pre")) return;
+          const xyz = (p) => "(" + p.map(metric).join(" / ") + ")";
+          node(
+            "pre",
+            r.points
+              .map(
+                (p, n) =>
+                  "Kante " +
+                  (n + 1) +
+                  " · " +
+                  metric(r.lengths[n]) +
+                  " m\n" +
+                  xyz(p) +
+                  " → " +
+                  xyz(r.points[(n + 1) % r.points.length]),
+              )
+              .join("\n"),
+            block,
+          );
+        };
+      }
+    }
+  }
+  for (let j = 0; j < 3; j++)
+    if (values.every((v) => Number.isFinite(v[j])))
+      node(
+        "p",
+        "Δ " + "XYZ"[j] + " · B − A " + area(values[1][j] - values[0][j]),
+        el,
+      );
+}
+function updateSections() {
+  const token = JSON.stringify([generation, hashes(), v.cut]);
+  if (v.mode === "PDF" || v.cut.every((x) => x === null) || !rows.length) {
+    cuts = null;
+    reportCuts();
+    return;
+  }
+  if (cuts?.token === token) {
+    reportCuts();
+    return;
+  }
+  const task = (cuts = {
+    token,
+    busy: true,
+    results: new WeakMap(),
+    warnings: 0,
+  });
+  reportCuts();
+  setTimeout(async () => {
+    if (cuts !== task) return;
+    try {
+      await recheckBridge(refs());
+      if (cuts !== task) return;
+      const models = sources
+        .slice(0, 2)
+        .flatMap((s) => Object.values(s?.objects || {}));
+      let i = 0;
+      while (i < models.length) {
+        const batch = [];
+        let size = 0;
+        while (i < models.length && size < 50000 && batch.length < 2000) {
+          const o = models[i++];
+          batch.push(o);
+          size += o.flaechen.length;
+        }
+        const result = await request(
+          "/sections",
+          JSON.stringify({
+            refs: refs(),
+            key,
+            planes: v.cut,
+            objects: batch.map((o) => o.flaechen),
+          }),
+        );
+        if (task !== cuts) return;
+        check(result.length === batch.length);
+        result.forEach((list, j) => {
+          if (list.some((x) => x.warning)) task.warnings++;
+          task.results.set(batch[j], list);
+        });
+      }
+      await recheckBridge(refs());
+    } catch (e) {
+      task.error = e.message;
+      task.results = new WeakMap();
+    }
+    if (task === cuts) {
+      task.busy = false;
+      reportCuts();
+      drawNow();
+    }
+  }, 120);
+}
+
 function items() {
   const result = [];
   for (const r of rows.filter(visible)) {
@@ -285,6 +463,7 @@ function items() {
       result.push({
         id: r.id,
         o,
+        caps: cuts && !cuts.busy ? cuts.results.get(o) || [] : [],
         color: v.mode === "AB" && r.diff !== "Gleich" ? side : "same",
       });
     }
@@ -474,6 +653,7 @@ function render() {
     (dirty ? "● " : "") +
     (sources[0]?.old ? "A historisch · " : "") +
     (v.mode === "AB" ? "A orange · B türkis" : v.mode);
+  updateSections();
   drawNow();
 }
 function choose(i) {
@@ -601,11 +781,22 @@ all("[data-mode]").forEach(
         v.pan = [0, 0];
       })),
 );
-all("#cuts input").forEach(
-  (a, i) =>
-    (a.onchange = () =>
-      change(() => (v.cut[i] = a.value === "" ? null : a.valueAsNumber))),
-);
+all("#cuts input").forEach((a, i) => {
+  a.onchange = () => {
+    const x = a.value === "" ? null : a.valueAsNumber;
+    if (a.validity.badInput || !positionOK(x)) {
+      say(
+        "Ungültige Schnittposition. Meterwert zwischen −10⁹ und 10⁹ eingeben.",
+      );
+      a.value = v.cut[i] ?? "";
+      return;
+    }
+    change(() => (v.cut[i] = x));
+  };
+  a.onkeydown = (e) => {
+    if (e.key === "Enter") a.blur();
+  };
+});
 $("#reset").onclick = () => change(() => (v.cut = [null, null, null]));
 $("#fit").onclick = () =>
   change(() => {
@@ -1052,7 +1243,7 @@ function restore(view) {
       view.span > 0 &&
       view.zoom > 0 &&
       view.cut.length === 3 &&
-      view.cut.every((x) => x === null || Number.isFinite(x)),
+      view.cut.every(positionOK),
   );
   check(
     view.page >= 1 &&

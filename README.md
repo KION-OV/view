@@ -10,6 +10,14 @@ VIEW liest im Format 2 die Kontur jeder Tragplatte und des Bodenaufbaus sowie di
 
 Geschoss, Schicht und Dach verwenden die dauerhaften PLAN-Kennungen aus dem Register im Projektkopf. Die Referenz auf Revision und Prüfwert bleibt bei der jeweiligen Quelldatei. Damit lässt sich eine geänderte Platte vergleichen, ohne andere Platten allein wegen des neuen Stands als geändert zu markieren. Die Eigenschaften zeigen Dicke, Höhen und Nettofläche. Bei fehlender Kennung oder unvollständiger Geometrie nennt der Importbericht die Lücke. Doppelte Kennungen verhindern die Zuordnung. Ältere Dateien ohne Gebäudekopf behalten ihre Zeichnung.
 
+## Schnittflächen messen
+
+X, Y oder Z einschalten und die Position in Projektmetern eingeben. Im Desktop dazu den Zahlenwert anklicken, im Browser das entsprechende Feld ausfüllen und mit Enter bestätigen. Alle Ebenen behalten die Seite mit den kleineren Koordinaten. Orange markiert die geschnittene Fläche. Im Drahtmodell und für den überlagerten alten Stand erscheinen die Konturen. Zum Prüfen das Bauteil auswählen und **Schnittflächen** öffnen. Bei gleicher Kennung oder manueller Zuordnung stehen die Nettoflächen beider Stände und ihre Differenz bereit. Aufklappen zeigt den Umfang und die einzelnen Kanten mit Projektkoordinaten.
+
+Für jede aktive Ebene berechnet VIEW die Schnittlinie des Dreiecksnetzes, verbindet sie zu Ringen und schneidet diese an den übrigen aktiven Ebenen ab. Die Summe der Außenflächen abzüglich geschlossener Innenringe ergibt die Nettofläche. Ein zum Rand geöffneter Ausschnitt reduziert bereits die Außenfläche. Die triangulierte Füllung wird gegen den Flächenwert geprüft. Der Kantenabgleich arbeitet auf einem Mikrometerraster. Berührung ohne Durchtrennung ergibt keine Schnittfläche. Offene oder nicht eindeutig geschlossene Netze erhalten keinen Messwert. Die Berechnung setzt überschneidungsfreie Körperhüllen voraus. Sie ist keine vollständige Prüfung auf Selbstüberschneidungen. Flächen verschiedener Bauteile werden nicht addiert.
+
+Die Ansicht sichert die Ebenen, Objektwahl, Zuordnungen und Quellprüfwerte. Beim Wiederöffnen berechnet VIEW die Flächen aus den zugeordneten Originalen neu. Eine Änderung der Ebene aktualisiert auch die Konturen. „Rückgängig“ stellt die vorherige Einstellung wieder her.
+
 ## Desktop
 
 Zwei lokale Modellstände vergleichen, Kanten messen und einen ergänzenden PDF-Plan kalibrieren. Die Anwendung startet unter **Modelle und Pläne**.

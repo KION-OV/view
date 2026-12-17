@@ -1057,7 +1057,13 @@ impl View {
                 }
             }
             if let Some(z) = &mut self.b.schnitt {
-                ui.add(DragValue::new(z).speed(0.1).suffix(" m"));
+                ui.add(
+                    DragValue::new(z)
+                        .range(-999_999_999.0..=999_999_999.0)
+                        .speed(0.01)
+                        .max_decimals(6)
+                        .suffix(" m"),
+                );
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -1069,7 +1075,13 @@ impl View {
                     *v = if v.is_some() { None } else { Some(0.) }
                 }
                 if let Some(val) = v {
-                    ui.add(DragValue::new(val).speed(0.05).suffix(" m"));
+                    ui.add(
+                        DragValue::new(val)
+                            .range(-999_999_999.0..=999_999_999.0)
+                            .speed(0.01)
+                            .max_decimals(6)
+                            .suffix(" m"),
+                    );
                 }
             }
             if ui.button("3D").clicked() {
@@ -1141,6 +1153,7 @@ impl View {
             }
         }
         ui.separator();
+        self.szene.report(ui, &self.b, &self.daten);
         self.astra(ui);
         ui.heading("Vergleich · lokale Regeln");
         if let [Some(a), Some(b), _] = &self.daten {

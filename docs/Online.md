@@ -37,7 +37,7 @@ Konto zeigt die persönliche Kennung. Mit CDE eine Freigabe und den Zweck auswä
 
 ## Grenzen
 
-Der Modellleser verarbeitet das dokumentierte STEP-Profil. Für komplexe Körper wird IFC-Lite 33 mit seinen Geometriegrenzen verwendet. Warnungen vor der Nutzung von Maßen prüfen. Der Browser schneidet Dreiecke ohne geschlossene Schnittkappen, zeichnet per CPU und vergleicht Objekt- und Netzdaten. Unterschiedliche Tessellierung kann als Änderung erscheinen. Eine abweichende Kartenreferenz wird nicht automatisch umgerechnet. Browser und Desktop tauschen derzeit keine Ansichtsdateien untereinander aus. Der lokale Start prüft keine produktive Identität, DNS-Konfiguration oder TLS-Kette.
+Der Modellleser verarbeitet das dokumentierte STEP-Profil. Für komplexe Körper wird IFC-Lite 33 mit seinen Geometriegrenzen verwendet. Warnungen vor der Nutzung von Maßen prüfen. Der Browser zeichnet per CPU und vergleicht Objekt- und Netzdaten. Bei Änderungen der Schnittebenen überträgt er die Dreiecksnetze in Gruppen ausschließlich an den eigenen VIEW-Dienst. Dieser verwendet denselben [Schnittkern](../README.md#schnittflächen-messen) wie der Desktop. Je Anfrage gelten 100 MB. Auch ein einzelnes Bauteil muss unter diese Grenze passen. Schnittkonturen sind im Browser als Messkanten verfügbar. Unterschiedliche Tessellierung kann als Änderung erscheinen. Eine abweichende Kartenreferenz wird nicht automatisch umgerechnet. Browser und Desktop tauschen derzeit keine Ansichtsdateien untereinander aus. Der lokale Start prüft keine produktive Identität, DNS-Konfiguration oder TLS-Kette.
 
 
 ## Integrationsprüfung

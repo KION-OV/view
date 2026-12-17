@@ -1,6 +1,8 @@
 use super::*;
 #[derive(Default)]
 pub(super) struct Szene {
+    planes: [Option<f64>; 3],
+    sections: [BTreeMap<String, Vec<crate::schnitt::Section>>; 2],
     cache: Option<(
         Blick,
         [usize; 2],
@@ -106,6 +108,96 @@ impl Raster {
     }
 }
 impl Szene {
+    fn berechne(&mut self, planes: [Option<f64>; 3], data: &[Option<Datei>; 3]) {
+        if self.planes == planes {
+            return;
+        }
+        self.planes = planes;
+        self.sections = Default::default();
+        if planes.iter().all(Option::is_none) {
+            return;
+        }
+        for (i, d) in data[..2].iter().enumerate() {
+            let Some(d) = d else { continue };
+            for (id, o) in &d.obj {
+                self.sections[i].insert(id.clone(), crate::schnitt::sections(&o.flaechen, planes));
+            }
+        }
+    }
+    pub(super) fn report(&mut self, ui: &mut Ui, b: &Blick, data: &[Option<Datei>; 3]) {
+        if b.pdf || [b.x, b.y, b.schnitt].iter().all(Option::is_none) {
+            return;
+        }
+        self.berechne([b.x, b.y, b.schnitt], data);
+        ui.strong("Schnittflächen · Projektmaße");
+        ui.small("Orange markiert die verbleibende Fläche bis zu den aktiven Ebenen. Werte je Bauteil, ohne Verrechnung überlappender Körper.");
+        let mut keys = [b.id.as_str(), b.id.as_str()];
+        if let Some(old) = b.paare.get(&b.id) {
+            keys[0] = old.as_str()
+        }
+        let mut values = [[None; 3]; 2];
+        for i in 0..2 {
+            let Some(d) = &data[i] else { continue };
+            let label = ["A", "B"][i];
+            let failed = self.sections[i]
+                .values()
+                .filter(|v| v.iter().any(|s| s.warning.is_some()))
+                .count();
+            if failed > 0 {
+                ui.colored_label(
+                    crate::design::WARNUNG,
+                    format!("{label} · {failed} Objekte ohne eindeutige Körperauswertung"),
+                );
+            }
+            let Some(results) = self.sections[i].get(keys[i]) else {
+                continue;
+            };
+            ui.label(format!("{label} · {} · {}", d.info.revision, keys[i]));
+            for s in results {
+                let axis = ["X", "Y", "Z"][s.axis];
+                ui.strong(format!("{axis} = {:.5} m", s.level));
+                let Some(net) = s.net else {
+                    ui.label(s.warning.unwrap_or("Keine durchtrennte Fläche"));
+                    continue;
+                };
+                values[i][s.axis] = Some(net);
+                ui.label(format!(
+                    "{:.5} m² − {:.5} m² = {:.5} m² netto",
+                    s.gross, s.openings, net
+                ));
+                for (j, r) in s.rings.iter().enumerate() {
+                    ui.push_id((i, s.axis, j), |ui| {
+                        ui.collapsing(
+                            format!(
+                                "{} {} · {:.5} m² · Umfang {:.4} m",
+                                if r.hole { "Öffnung" } else { "Außenkontur" },
+                                j + 1,
+                                r.area,
+                                r.perimeter
+                            ),
+                            |ui| {
+                                for (n, (p, q)) in r.edges().enumerate() {
+                                    ui.label(format!("Kante {} · {:.5} m", n + 1, r.lengths[n]));
+                                    ui.small(format!(
+                                        "({:.4}, {:.4}, {:.4}) → ({:.4}, {:.4}, {:.4})",
+                                        p[0], p[1], p[2], q[0], q[1], q[2]
+                                    ));
+                                }
+                            },
+                        );
+                    });
+                }
+            }
+        }
+        if b.id.is_empty() {
+            ui.label("Bauteil für Maße und Konturen auswählen.");
+        }
+        for (j, axis) in ["X", "Y", "Z"].iter().enumerate() {
+            if let (Some(a), Some(z)) = (values[0][j], values[1][j]) {
+                ui.strong(format!("Δ {axis} · B − A {:+.5} m²", z - a));
+            }
+        }
+    }
     pub(super) fn zeichnen(
         &mut self,
         ui: &mut Ui,
@@ -199,6 +291,7 @@ impl Szene {
                 ]
             };
             let planes = [b.x, b.y, b.schnitt];
+            self.berechne(planes, daten);
             if !b.draht {
                 for &(i, k, o, sel, old, changed) in &objects {
                     if old && b.alt {
@@ -219,6 +312,45 @@ impl Szene {
                         let poly = clip(f.to_vec(), &planes);
                         for j in 2..poly.len() {
                             rast.triangle([poly[0], poly[j - 1], poly[j]].map(screen), id, color)
+                        }
+                    }
+                }
+            }
+            // Caps participate in the same depth and picking buffers as source faces.
+            for &(i, k, _, sel, old, _) in &objects {
+                let Some(sections) = self.sections[i].get(k) else {
+                    continue;
+                };
+                let id = names.len() as u32;
+                names.push((i, k.clone(), None));
+                for s in sections {
+                    if !b.draht && !(old && b.alt) {
+                        for tri in &s.triangles {
+                            rast.triangle(
+                                tri.map(screen),
+                                id,
+                                if sel {
+                                    Color32::from_rgb(255, 182, 70)
+                                } else {
+                                    Color32::from_rgb(243, 145, 55)
+                                },
+                            )
+                        }
+                    }
+                    for r in &s.rings {
+                        for (a, c) in r.edges() {
+                            rast.line(
+                                screen(a),
+                                screen(c),
+                                id,
+                                if old {
+                                    Color32::from_rgb(182, 93, 15)
+                                } else {
+                                    Color32::from_rgb(133, 50, 12)
+                                },
+                                if sel { 1 } else { 0 },
+                                old && b.alt,
+                            )
                         }
                     }
                 }

@@ -347,3 +347,14 @@ dialog p {
 [hidden] {
   display: none !important;
 }
+
+#sections details {
+  margin: 8px 0;
+}
+#sections p {
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0;
+}
+#sections pre {
+  font-size: 12px;
+}

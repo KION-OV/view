@@ -5,7 +5,24 @@ use std::io::{self, Write};
 pub fn worker(mut args: impl Iterator<Item = std::ffi::OsString>) -> R<()> {
     let path = std::path::PathBuf::from(args.next().ok_or("Quelle fehlt")?);
     let mut out = io::BufWriter::new(io::stdout().lock());
-    if path.to_str() == Some("astra") {
+    if path.to_str() == Some("sections") {
+        #[derive(serde::Deserialize)]
+        struct Request {
+            planes: [Option<f64>; 3],
+            objects: Vec<Vec<[P; 3]>>,
+        }
+        let input: Request =
+            serde_json::from_reader(io::stdin().lock()).map_err(|e| e.to_string())?;
+        if !crate::schnitt::valid(input.planes) {
+            return Err("Schnittposition ungültig".into());
+        }
+        let sections = input
+            .objects
+            .iter()
+            .map(|faces| crate::schnitt::sections(faces, input.planes))
+            .collect::<Vec<_>>();
+        serde_json::to_writer(&mut out, &sections).map_err(|e| e.to_string())?;
+    } else if path.to_str() == Some("astra") {
         let q: serde_json::Value =
             serde_json::from_reader(io::stdin()).map_err(|e| e.to_string())?;
         let port = std::env::var("KIONOV_LLM_PORT")

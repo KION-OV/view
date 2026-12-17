@@ -145,9 +145,30 @@ export function draw(canvas, v, items, pdf, start) {
           );
       }
     });
+    items.forEach(({ id, caps }, index) => {
+      for (const s of caps)
+        for (const f of s.triangles) {
+          const [a, b, c] = f.map(project);
+          triangle(
+            a,
+            b,
+            c,
+            id === v.id ? [255, 185, 69] : [243, 145, 55],
+            index,
+          );
+        }
+    });
     const edges = [];
-    items.forEach(({ id, o }, index) => {
-      for (const edge of o.kanten) {
+    items.forEach(({ id, o, caps }, index) => {
+      const outlines = caps.flatMap((s) =>
+        s.rings.flatMap((r) =>
+          r.points.map((p, i) => [p, r.points[(i + 1) % r.points.length]]),
+        ),
+      );
+      for (const [edgeIndex, edge] of (outlines.length
+        ? [...o.kanten, ...outlines]
+        : o.kanten
+      ).entries()) {
         const [p, q] = clip(edge, v.cut, true);
         if (!p || !q) continue;
         const a = project(p),
@@ -191,7 +212,11 @@ export function draw(canvas, v, items, pdf, start) {
           )
             continue;
           pixels.set(
-            id === v.id ? [0, 86, 99, 255] : [66, 88, 107, 255],
+            edgeIndex >= o.kanten.length
+              ? [138, 52, 10, 255]
+              : id === v.id
+                ? [0, 86, 99, 255]
+                : [66, 88, 107, 255],
             4 * i,
           );
           ids[i] = index;

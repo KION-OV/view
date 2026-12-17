@@ -150,6 +150,21 @@ async function test() {
     await p.click("#undo");
     assert.equal(await p.innerText("#count"), "2");
     await p.keyboard.press("Escape");
+    const cut = p.locator("#cuts input").nth(1);
+    await cut.fill("0");
+    await cut.press("Enter");
+    await p.waitForFunction(
+      () => document.querySelector("#sections").textContent.includes("Δ Y"),
+      null,
+      { timeout: 30000 },
+    );
+    const section = await p.innerText("#sections");
+    assert.match(section, /Netto 2,4000 m²/);
+    assert.match(section, /Netto 3,0000 m²/);
+    assert.match(section, /B − A 0,6000 m²/);
+    await p.locator("#sections summary").first().click();
+    await p.waitForSelector("#sections pre");
+    assert.match(await p.innerText("#sections"), /Kante 1/);
     for (const [width, height] of [
       [1440, 900],
       [1280, 720],
@@ -172,6 +187,15 @@ async function test() {
     await b.click("#account");
     await b.getByRole("button", { name: "Öffnen", exact: true }).click();
     await b.waitForSelector('#detail:has-text("+0,60")');
+    await b.waitForFunction(
+      () =>
+        document
+          .querySelector("#sections")
+          .textContent.includes("B − A 0,6000 m²"),
+      null,
+      { timeout: 30000 },
+    );
+    assert.equal(await b.locator("#cuts input").nth(1).inputValue(), "0");
     await p.click("#account");
     await p.getByText("Widerrufen").click();
     await p.waitForSelector("#dialog", { state: "hidden" });
@@ -180,7 +204,7 @@ async function test() {
     assert.equal(await b.innerText("#count"), "0");
     assert.deepEqual(errors, []);
     console.log(
-      "OK · A/B, Öffnungsfläche, Suche, Auswahl, Rücknahme, drei Breiten, zweiter Zugriff und Widerruf",
+      "OK · A/B, Öffnungsfläche, Suche, Auswahl, Rücknahme, Schnittflächen und Wiederöffnen, drei Breiten, zweiter Zugriff und Widerruf",
     );
   } finally {
     await browser?.close();
