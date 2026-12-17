@@ -162,6 +162,13 @@ impl Plan {
     }
     pub fn oeffnen(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
         let (bild, rev) = kplan::load(path, stop)?;
+        Self::aus_bild(bild, rev, stop)
+    }
+    pub fn aus_bild(
+        bild: kplan::Image,
+        rev: kplan::Revision,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
         let h: Header = serde_json::from_slice(&bild.project)
             .map_err(|e| format!("Projektkopf unbekannt. {e}"))?;
         let n = h.levels.len();

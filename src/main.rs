@@ -6,9 +6,12 @@ mod auswertung;
 mod design;
 mod entwurf;
 mod fach;
+mod ifc;
 mod kplan;
 mod plan;
 mod profil;
+mod quellen;
+mod view;
 
 use eframe::egui;
 use std::{path::PathBuf, sync::atomic::AtomicBool};

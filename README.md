@@ -2,7 +2,7 @@
 
 **Plan- und Modellansicht** · Entwicklungsstand 0.1.0
 
-Öffnungsmaße zweier Fensterfassungen vergleichen und die veränderten Kanten markieren.
+Zwei lokale Modellstände vergleichen, Kanten messen und einen ergänzenden PDF-Plan kalibrieren. Der Start zeigt den synthetischen Fenstervergleich. Für eigene Dateien **Modelle und Pläne** öffnen.
 
 [Arbeitsablauf](#ausprobieren) · [Produktziel](docs/Produkt.md) · [Websitetext](docs/Website.md) · [Arbeitspakete](docs/Arbeitspakete.md) · [Design](docs/Design.md) · [PLAN und Astra](docs/Anbindung.md)
 
@@ -26,7 +26,7 @@ Bei F-21 ist Ausgabe C 300 mm breiter als B. Die Öffnungsfläche wächst um 0,6
 
 **Entwicklungsgrenze**
 
-Die interaktive Überlagerung gilt für F-21 im Beispiel. Reale PLAN-Dateien sind als Grundriss und Objektliste verfügbar. IFC- und PDF-Viewer sind offen.
+Das Fensterbeispiel bleibt getrennt von eigenen Dateien. Die neue Fachansicht zeigt Kanten im IFC4-Teilprofil und PLAN-Zeichenobjekte. PDF benötigt die lokalen Poppler-Programme `pdfinfo` und `pdftoppm` im PATH. Ohne sie funktionieren die Modellansichten weiterhin.
 
 Astra verwendet hier lokale Regeln. Vorschläge lassen sich prüfen, übernehmen und zurücknehmen. Ein KI-Dienst ist noch nicht angebunden. Der [Produktentwurf](docs/Produkt.md) beschreibt den geplanten Ausbau.
 
@@ -55,9 +55,15 @@ cargo run --locked -- --grat
 
 `--check` gibt lokal eine JSON-Zusammenfassung aus. Bei echten Projekten kann sie Projektangaben enthalten. Für Screenshots einen freien Dateinamen wählen. `--grat` zeigt den App-Rahmen ohne zweite Wortmarke. Eine Integration in die Systemleiste wird dadurch nicht simuliert.
 
-**Nächster konkreter Schritt**
+## Modelle und Pläne
 
-Zwei PLAN-Stände über stabile Objektkennungen zusammenführen. Änderungen, entfallene Objekte und neue Bauteile getrennt darstellen. Danach den ersten IFC- und PDF-Öffnungstest ergänzen.
+1. Über **A öffnen** den älteren und über **B öffnen** den neueren Stand desselben Projekts wählen. Beide müssen dasselbe Format haben. Ergänze bei Bedarf den PDF-Plan vor der Arbeit am Blick. Beim Wechsel der Quellen beginnt eine neue Ansicht. Unter Linux zuvor jeweils den Dateipfad eintragen.
+2. Nach Geschoss, Kennung oder Änderungsstatus filtern. Eine Zeile wählt das Bauteil. Eine angeklickte Kante zeigt ihre räumliche Länge rechts unter Auswahl. Ziehen verschiebt die Ansicht. Neigung, Zoom und Z-Schnitt bestimmen den Blick. Die aufklappbaren Quellen enthalten Importhinweise und Prüfwerte.
+3. Für ein Objekt aus B rechts bei Astra den Vergleich vorbereiten, korrigieren und übernehmen. Bei neuer Kennung den passenden entfallenen Eintrag aus A ausdrücklich wählen. Strg+Z nimmt einen Schritt zurück. Auf schmalen Fenstern liegen Auswahl und Astra unter Details.
+4. Im PDF **Referenz** wählen, die bekannte Länge in Metern eingeben und beide Endpunkte anklicken. Danach unter **Messen** zwei Punkte wählen. Jede Seite hat ihre eigene Referenz und Drehung.
+5. **Ansicht sichern** schreibt eine neue JSON-Datei ohne Modelle. Zum Wiederöffnen die Originale in denselben Plätzen zuordnen und **Ansicht laden** wählen. Geänderte Dateien sperren das Laden. **Quellen schließen** ist nach dem Sichern oder Zurücksetzen möglich.
+
+Details zu [Importprofil und Grenzen](docs/Anbindung.md) sowie zur [gemeinsamen Übergabe](docs/Koordination.md).
 
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 2 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 

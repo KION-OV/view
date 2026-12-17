@@ -19,6 +19,7 @@ use std::{
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seite {
+    Dateien,
     Arbeit,
     Modell,
     Projekt,
@@ -28,6 +29,7 @@ pub enum Seite {
 impl Seite {
     fn titel(self) -> &'static str {
         match self {
+            Self::Dateien => "Modelle und Pläne",
             Self::Arbeit => TITEL,
             Self::Modell => "Modell aus KIONOV.plan",
             Self::Projekt => "Projektstand",
@@ -66,6 +68,7 @@ struct Suche {
     focus: Option<Id>,
 }
 pub struct App {
+    viewer: crate::view::View,
     ui: Workspace,
     menu: Menu,
     grat: bool,
@@ -125,6 +128,7 @@ impl App {
         };
         let wahl = startziel(&p);
         Self {
+            viewer: Default::default(),
             ui: Workspace::new(c),
             menu,
             grat,
@@ -406,6 +410,7 @@ impl App {
             (BEREICH, Seite::Arbeit),
             ("Projektstand", Seite::Projekt),
             ("PLAN-Modell", Seite::Modell),
+            ("Modelle und Pläne", Seite::Dateien),
             ("Verlauf", Seite::Verlauf),
             ("Hilfe", Seite::Hilfe),
         ] {
@@ -540,9 +545,17 @@ impl App {
                             .on_hover_text("Neue Fachdatei schreiben · Strg+S")
                             .clicked()
                         {
-                            self.anfordern(Aktion::Oeffnen(Datei::Speichern), c)
+                            if self.seite == Seite::Dateien {
+                                self.viewer.sichern(false)
+                            } else {
+                                self.anfordern(Aktion::Oeffnen(Datei::Speichern), c)
+                            }
                         }
                         ui.menu_button("Öffnen", |ui| {
+                            if ui.button("Modelle und Pläne · IFC, PDF, KPLAN").clicked() {
+                                ui.close_menu();
+                                self.weg(Seite::Dateien)
+                            }
                             for (s, a) in [
                                 ("PLAN-Datei …", Aktion::Oeffnen(Datei::Plan)),
                                 ("Fachentwurf …", Aktion::Oeffnen(Datei::Entwurf)),
@@ -562,7 +575,11 @@ impl App {
                             self.details = !self.details
                         }
                         if breite >= 1060. {
-                            let text = format!("KIONOV.plan  ·  {}", self.plan.bezug.revision);
+                            let text = if self.seite == Seite::Dateien {
+                                self.viewer.titel()
+                            } else {
+                                format!("KIONOV.plan  ·  {}", self.plan.bezug.revision)
+                            };
                             if ui
                                 .add(
                                     Label::new(RichText::new(text).font(sem(13.)).color(TEAL))
@@ -589,6 +606,16 @@ impl App {
             )
             .show(c, |ui| {
                 ui.horizontal_centered(|ui| {
+                    if self.seite == Seite::Dateien {
+                        ui.label(txt(if self.viewer.offen() {
+                            "Ungesicherte Ansicht"
+                        } else {
+                            "Lokale Ansicht"
+                        }));
+                        ui.separator();
+                        ui.label(self.viewer.titel());
+                        return;
+                    }
                     let p = &self.plan;
                     let status = if self.offen() {
                         "Ungesicherter Entwurf"
@@ -642,6 +669,7 @@ impl App {
                                 for (s, z) in [
                                     ("Projektstand", Seite::Projekt),
                                     ("PLAN-Modell", Seite::Modell),
+                                    ("Modelle und Pläne", Seite::Dateien),
                                     (BEREICH, Seite::Arbeit),
                                     ("Verlauf", Seite::Verlauf),
                                     ("Hilfe", Seite::Hilfe),
@@ -683,6 +711,7 @@ impl App {
                             &[
                                 (Seite::Projekt, "projekt", "Projektstand", 2),
                                 (Seite::Modell, "modell", "PLAN-Modell", 4),
+                                (Seite::Dateien, "dateien", "Modelle und Pläne", 5),
                             ],
                         ),
                         (GRUPPE, &[(Seite::Arbeit, ID, BEREICH, SYMBOL)]),
@@ -725,6 +754,9 @@ impl App {
             });
     }
     fn seitenleiste(&mut self, ui: &mut Ui) {
+        if self.seite == Seite::Dateien {
+            return self.viewer.details(ui);
+        }
         ui.set_width(ui.available_width());
         ui.label(RichText::new("AUSWAHL").font(sem(11.5)).color(SUB));
         let demo = self.plan.bezug.beispiel && self.seite == Seite::Arbeit;
@@ -837,13 +869,21 @@ impl App {
                 .on_hover_text("Letzten Schritt rückgängig machen")
                 .clicked()
             {
-                self.rueck(false)
+                if self.seite == Seite::Dateien {
+                    self.viewer.undo(false)
+                } else {
+                    self.rueck(false)
+                }
             }
             if ui
                 .add_enabled(!self.wieder.is_empty(), Button::new("Wiederholen"))
                 .clicked()
             {
-                self.rueck(true)
+                if self.seite == Seite::Dateien {
+                    self.viewer.undo(true)
+                } else {
+                    self.rueck(true)
+                }
             }
         });
         if let Some(t) = &self.stand.vorschlag {
@@ -893,6 +933,13 @@ impl App {
         }
     }
     fn inhalt(&mut self, ui: &mut Ui, c: &Context) {
+        if self.seite == Seite::Dateien {
+            card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.viewer.ui(ui)
+            });
+            return;
+        }
         let seite = self.seite;
         ui.label(txt(format!(
             "{}    /    {}",
@@ -912,7 +959,7 @@ impl App {
         ui.add_space(10.);
         card().show(ui,|ui|{
             ui.set_width(ui.available_width());
-            match seite{
+            match seite{Seite::Dateien=>{},
                 Seite::Arbeit if self.plan.bezug.beispiel=>{
                     let alt=self.stand.clone();
                     self.stand.fach.zeigen(ui,&self.plan);
@@ -975,7 +1022,10 @@ impl App {
     fn zeichnen(&mut self, c: &Context) {
         self.import();
         self.schmal = c.screen_rect().width() < 1090.;
-        if c.input(|i| i.viewport().close_requested()) && !self.exit_ok && self.offen() {
+        if c.input(|i| i.viewport().close_requested())
+            && !self.exit_ok
+            && (self.offen() || self.viewer.offen())
+        {
             c.send_viewport_cmd(ViewportCommand::CancelClose);
             self.bestaetigung = Some(Aktion::Schliessen);
         }
@@ -989,17 +1039,33 @@ impl App {
                 self.suchstart(c)
             }
             if command(Key::O) {
-                self.anfordern(Aktion::Oeffnen(Datei::Plan), c)
+                if self.seite == Seite::Dateien {
+                    self.viewer.oeffnen(c)
+                } else {
+                    self.anfordern(Aktion::Oeffnen(Datei::Plan), c)
+                }
             }
             if command(Key::S) {
-                self.anfordern(Aktion::Oeffnen(Datei::Speichern), c)
+                if self.seite == Seite::Dateien {
+                    self.viewer.sichern(false)
+                } else {
+                    self.anfordern(Aktion::Oeffnen(Datei::Speichern), c)
+                }
             }
             if !c.wants_keyboard_input() {
                 if command(Key::Z) {
-                    self.rueck(false)
+                    if self.seite == Seite::Dateien {
+                        self.viewer.undo(false)
+                    } else {
+                        self.rueck(false)
+                    }
                 }
                 if command(Key::Y) {
-                    self.rueck(true)
+                    if self.seite == Seite::Dateien {
+                        self.viewer.undo(true)
+                    } else {
+                        self.rueck(true)
+                    }
                 }
             }
             if c.input(|i| i.key_pressed(Key::F1)) {
@@ -1015,7 +1081,20 @@ impl App {
                 }
             }
             if let Some(p) = c.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
-                self.anfordern(Aktion::Pfad(p), c)
+                let ext = p
+                    .extension()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase();
+                if matches!(ext.as_str(), "pdf" | "ifc")
+                    || ext == "kplan" && self.seite == Seite::Dateien
+                {
+                    self.weg(Seite::Dateien);
+                    self.viewer
+                        .laden(c, if ext == "pdf" { 2 } else { self.viewer.slot() }, p)
+                } else {
+                    self.anfordern(Aktion::Pfad(p), c)
+                }
             }
         }
         self.kopf(c);
@@ -1203,6 +1282,7 @@ mod tests {
             let mut app = App::neu(&c, Plan::beispiel(), false, None);
             for z in [
                 Seite::Arbeit,
+                Seite::Dateien,
                 Seite::Projekt,
                 Seite::Modell,
                 Seite::Verlauf,
