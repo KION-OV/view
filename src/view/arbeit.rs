@@ -86,13 +86,14 @@ impl View {
                 .as_mut()
                 .and_then(|d| d.obj.get_mut(&key[1..]))
             {
-                if let Some(spec) = &o.bim {
-                    *o = self
-                        .b
-                        .edits
-                        .get(key)
-                        .and_then(|v| bim::build(spec, v).ok())
-                        .unwrap_or_else(|| bim::original(spec));
+                if let Some(previous) = o.original.take() {
+                    *o = *previous
+                }
+                if let (Some(spec), Some(value)) = (&o.bim, self.b.edits.get(key)) {
+                    if let Ok(variant) = bim::build(spec, value) {
+                        let original = std::mem::replace(o, variant);
+                        o.original = Some(Box::new(original));
+                    }
                 }
             }
         }
@@ -336,11 +337,9 @@ impl View {
                         }
                         if let Some(spec) = &o.bim {
                             if !self.daten.iter().flatten().any(|d| d.info.cde.is_some()) {
-                                let draft = self.editor.entry(key.clone()).or_insert_with(|| {
-                                    let current = self.b.edits.get(&key).unwrap_or(&spec["source"]);
-                                    serde_json::to_string_pretty(current).unwrap()
-                                });
-                                if let Some(result) = profile_editor(ui, spec, draft) {
+                                let current = self.b.edits.get(&key).unwrap_or(&spec["source"]);
+                                let draft = self.editor.entry(key.clone()).or_default();
+                                if let Some(result) = profile_editor(ui, spec, current, draft) {
                                     match result {
                                         Err(e) => self.info = e,
                                         Ok(value) => {
@@ -408,17 +407,120 @@ impl View {
     }
 }
 
-fn profile_editor(ui: &mut Ui, spec: &Value, text: &mut String) -> Option<R<Value>> {
-    ui.collapsing("Profil lokal korrigieren",|ui|{
-        ui.label("PLAN-Parameter in Metern. Kennung und Ebene bleiben fest. Übernehmen verwirft Kantenmaße dieses Bauteils.");
-        ui.add(TextEdit::multiline(text).desired_rows(9).desired_width(ui.available_width()));
-        if ui.button("Quellprofil wiederherstellen").clicked(){
-            return Some(Ok(spec["source"].clone()));
+#[derive(Default)]
+pub(super) struct Draft {
+    form: Option<bim::form::Form>,
+    input: BTreeMap<String, String>,
+}
+fn profile_editor(
+    ui: &mut Ui,
+    spec: &Value,
+    current: &Value,
+    draft: &mut Draft,
+) -> Option<R<Value>> {
+    if ui.button("Profil lokal korrigieren").clicked() {
+        draft.form = Some(bim::form::Form::new(
+            spec,
+            current.clone(),
+            &BTreeMap::new(),
+            "",
+        ));
+        draft.input.clear();
+    }
+    let form = draft.form.as_mut()?;
+    let mut result = None;
+    let mut cancel = ui.input(|i| i.key_pressed(Key::Escape));
+    let mut action = None;
+    let mut open = true;
+    Window::new(format!("Lokales Profil · {}",spec["token"].as_str().unwrap_or_default()))
+ .id(ui.id().with("profile")).open(&mut open).resizable(true).default_width(582.).show(ui.ctx(),|ui|{
+ ui.label("Die Variante bleibt in der Ansicht. Beim Übernehmen entfallen die Kantenmaße dieses Bauteils.");
+ ui.horizontal_wrapped(|ui|{
+ if ui.button("Vorschau berechnen").clicked(){action=Some(String::new())}
+ if ui.add_enabled(draft.input.is_empty()&&form.error.is_empty(),Button::new("Übernehmen")).clicked(){result=Some(Ok(form.value.clone()))}
+ if ui.button("Quelle wiederherstellen").clicked(){result=Some(Ok(spec["source"].clone()))}
+ if ui.button("Abbrechen").clicked(){cancel=true}
+ });
+ if !draft.input.is_empty(){ui.label("Eingaben geändert. Bitte Vorschau neu berechnen.");}
+ else if !form.error.is_empty(){ui.colored_label(crate::design::WARNUNG,&form.error);}
+ let height=(ui.ctx().screen_rect().height()-225.).clamp(150.,510.);
+ ui.columns(2,|cols|{
+ ScrollArea::vertical().id_salt("felder").max_height(height).show(&mut cols[0],|ui|{
+profile_fields(ui,form,&mut draft.input,&mut action);
+ });
+ ScrollArea::vertical().id_salt("vorschau").max_height(height).show(&mut cols[1],|ui|{
+ ui.strong("Geometrievorschau");
+ if !draft.input.is_empty()||!form.error.is_empty(){ui.label("Noch keine gültige Vorschau.");return}
+ let width=ui.available_width();
+ let (rect,_)=ui.allocate_exact_size(vec2(width,width*0.6),Sense::hover());
+ for line in &form.lines{
+ ui.painter().line_segment(line.map(|[x,y]|rect.min+vec2(x*width,y*width)),Stroke::new(1.2_f32,ui.visuals().text_color()));
+ }
+ for s in &form.info{ui.label(s);}
+ });
+ });
+ });
+    if cancel || !open {
+        *draft = Draft::default();
+        return None;
+    }
+    if let Some(cmd) = action {
+        let value = form.value.clone();
+        *form = bim::form::Form::new(spec, value, &draft.input, &cmd);
+        draft.input.clear();
+        ui.ctx().request_repaint();
+    }
+    result
+}
+
+fn profile_fields(
+    ui: &mut Ui,
+    form: &bim::form::Form,
+    input: &mut BTreeMap<String, String>,
+    action: &mut Option<String>,
+) {
+    for r in &form.rows {
+        if r.kind == "group" {
+            ui.separator();
+            ui.strong(&r.label);
+            continue;
         }
-        if !ui.button("Prüfen und übernehmen").clicked(){return None}
-        Some(serde_json::from_str::<Value>(text).map_err(|e|e.to_string()).and_then(|v|{
-            if v!=spec["source"]{bim::build(spec,&v)?;}
-            Ok(v)
-        }))
-    }).body_returned.flatten()
+        if r.kind == "action" {
+            if ui.button(&r.label).clicked() {
+                *action = Some(r.key.clone())
+            }
+            continue;
+        }
+        ui.push_id(&r.key, |ui| {
+            ui.label(&r.label);
+            let mut text = input.get(&r.key).unwrap_or(&r.text).clone();
+            if r.kind == "choice" {
+                let selected = r
+                    .choices
+                    .iter()
+                    .find(|(k, _)| *k == text)
+                    .map_or("Auswählen", |x| x.1.as_str());
+                ComboBox::from_id_salt("auswahl")
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        for (key, label) in &r.choices {
+                            ui.selectable_value(&mut text, key.clone(), label);
+                        }
+                    });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(TextEdit::singleline(&mut text).desired_width(112.));
+                    ui.small(&r.unit);
+                });
+            }
+            if text != r.text {
+                input.insert(r.key.clone(), text);
+            } else {
+                input.remove(&r.key);
+            }
+            if !r.error.is_empty() {
+                ui.colored_label(crate::design::WARNUNG, &r.error);
+            }
+        });
+    }
 }

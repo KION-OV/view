@@ -8,9 +8,19 @@ pub fn worker(mut args: impl Iterator<Item = std::ffi::OsString>) -> R<()> {
     if path.to_str() == Some("variant") {
         let q: serde_json::Value =
             serde_json::from_reader(io::stdin()).map_err(|e| e.to_string())?;
-        let result = match bim::build(&q["spec"], &q["value"]) {
-            Ok(o) => serde_json::json!({"object":o}),
-            Err(e) => serde_json::json!({"problem":e}),
+        let result = if q["form"] == true {
+            let input = serde_json::from_value(q["input"].clone()).map_err(|e| e.to_string())?;
+            serde_json::json!(bim::form::Form::new(
+                &q["spec"],
+                q["value"].clone(),
+                &input,
+                q["action"].as_str().unwrap_or_default()
+            ))
+        } else {
+            match bim::build(&q["spec"], &q["value"]) {
+                Ok(o) => serde_json::json!({"object":o}),
+                Err(e) => serde_json::json!({"problem":e}),
+            }
         };
         serde_json::to_writer(&mut out, &result).map_err(|e| e.to_string())?;
     } else if path.to_str() == Some("sections") {

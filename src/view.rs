@@ -159,7 +159,7 @@ pub struct View {
     erwartet: Option<[Option<Quelle>; 3]>,
     szene: szene::Szene,
     applied: BTreeMap<String, Value>,
-    editor: BTreeMap<String, String>,
+    editor: BTreeMap<String, arbeit::Draft>,
     ki: astra::Astra,
     neuer_name: String,
     daten: [Option<Datei>; 3],
@@ -1430,6 +1430,42 @@ mod tests {
             std::fs::remove_file(dir.join(f)).unwrap()
         }
         std::fs::remove_dir(dir).unwrap()
+    }
+    #[test]
+    fn gerades_profil_als_variante_und_zurueck() {
+        let mut d = Datei::default();
+        let geometry = vec![([0., 0., 0.], [3., 0., 0.])];
+        let spec = json!({"wall":{"a":{"x":0,"y":0},"b":{"x":3,"y":0},"height":2.5,"thick":0.2},"base":0,"token":"item/1","source":{"key":"item/1","lean":0,"bow":0}});
+        d.obj.insert(
+            "item/1".into(),
+            Objekt {
+                bim: Some(spec.clone()),
+                kanten: geometry.clone(),
+                ..Default::default()
+            },
+        );
+        let mut view = View::default();
+        view.setze(0, d);
+        let old = view.b.clone();
+        let result = bim::form::Form::new(
+            &spec,
+            spec["source"].clone(),
+            &BTreeMap::from([("/bow".into(), "0,2".into())]),
+            "",
+        );
+        assert!(result.error.is_empty(), "{}", result.error);
+        view.b.edits.insert("0item/1".into(), result.value);
+        view.notiere(old);
+        view.sync_forms();
+        assert!(!view.daten[0].as_ref().unwrap().obj["item/1"]
+            .flaechen
+            .is_empty());
+        view.undo(false);
+        view.sync_forms();
+        assert_eq!(
+            view.daten[0].as_ref().unwrap().obj["item/1"].kanten,
+            geometry
+        );
     }
     #[test]
     fn kalibrierung_und_vergleich() {

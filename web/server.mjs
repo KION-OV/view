@@ -226,7 +226,13 @@ async function action(q, api, person) {
     return JSON.parse(
       await worker(
         ["variant"],
-        JSON.stringify({ spec: q.spec, value: q.value }),
+        JSON.stringify({
+          spec: q.spec,
+          value: q.value,
+          form: q.form,
+          input: q.input,
+          action: q.action,
+        }),
       ),
     );
   }

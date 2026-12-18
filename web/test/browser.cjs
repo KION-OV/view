@@ -210,6 +210,71 @@ async function test() {
     await b.evaluate(() => window.dispatchEvent(new Event("focus")));
     await b.waitForSelector("#empty");
     assert.equal(await b.innerText("#count"), "0");
+    if (process.env.VIEW_TEST_KPLAN) {
+      const local = await page(3);
+      await local.click("#open");
+      await local.setInputFiles("#file", process.env.VIEW_TEST_KPLAN);
+      await local
+        .locator("#tree button")
+        .filter({ hasText: "decke/9" })
+        .click();
+      const edit = () => local.locator("#detail button").click();
+      await edit();
+      const input = local.locator('[data-field="/typ/schichten/0/dicke"]');
+      const preview = () =>
+        local.getByText("Vorschau berechnen", { exact: true }).click();
+      await input.fill("-3");
+      await preview();
+      await local.waitForSelector('[aria-invalid="true"]');
+      assert(
+        await local
+          .locator(".profile")
+          .getByText("Übernehmen", { exact: true })
+          .isDisabled(),
+      );
+      await input.fill("0,25");
+      await preview();
+      await local.waitForSelector(".profile canvas");
+      await local
+        .locator(".profile")
+        .getByText("Übernehmen", { exact: true })
+        .click();
+      await local.waitForSelector('#detail:has-text("0.2500")');
+      await local.click("#undo");
+      await local.waitForSelector('#detail:has-text("0.2000")');
+      await local.click("#redo");
+      await edit();
+      await input.fill("0,30");
+      await local
+        .locator(".profile")
+        .getByText("Abbrechen", { exact: true })
+        .click();
+      await local.click("#save");
+      const [download] = await Promise.all([
+        local.waitForEvent("download"),
+        local.getByText("Ansicht herunterladen").click(),
+      ]);
+      const data = fs.readFileSync(await download.path());
+      assert.equal(
+        JSON.parse(data).view.edits[0][2].typ.schichten[0].dicke,
+        0.25,
+      );
+      await local.reload();
+      await local.waitForSelector('#status:has-text("Persönlich")');
+      await local.click("#open");
+      await local.setInputFiles("#file", process.env.VIEW_TEST_KPLAN);
+      await local.waitForSelector("#tree button");
+      await local.click("#restore");
+      await local.setInputFiles("#file", {
+        name: "Blick.json",
+        mimeType: "application/json",
+        buffer: data,
+      });
+      await local.waitForSelector('#detail:has-text("0.2500")');
+      console.log(
+        "OK · PLAN-Profil, Feldfehler, Vorschau, Übernahme, Rücknahme, Abbruch, Download und Wiederöffnen",
+      );
+    }
     assert.deepEqual(errors, []);
     console.log(
       "OK · A/B, Öffnungsfläche, Suche, Auswahl, Rücknahme, Schnittflächen und Wiederöffnen, drei Breiten, zweiter Zugriff und Widerruf",

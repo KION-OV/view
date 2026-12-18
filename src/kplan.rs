@@ -310,6 +310,15 @@ mod tests {
         assert!(a.warn.is_empty(), "{:?}", a.warn);
         assert_eq!(a.obj.len(), 8);
         let ref_id = "lokal:LOCAL-SLAB/decke/9";
+        // Optional synthetic fixture for the local browser flow. Never replace a file.
+        if let Some(path) = std::env::var_os("VIEW_TEST_KPLAN").filter(|p| !p.is_empty()) {
+            let mut out = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(path)
+                .unwrap();
+            std::io::copy(&mut fs::File::open(&file).unwrap(), &mut out).unwrap();
+        }
         let deck = &a.obj[ref_id];
         assert_eq!(deck.parts.len(), 2);
         let cut = crate::schnitt::cuts([None, None, Some(1.5)], None).unwrap();

@@ -246,34 +246,132 @@ async function variant(i, id, value) {
   check(sources[i]?.objects?.[id] === o);
   cache.set(name, result.object);
 }
-function editForm(i, id) {
+async function editForm(i, id) {
   const o = sources[i].objects[id];
   modal("Lokales Profil · " + id);
-  node(
-    "p",
-    "Maße in Metern. Kennung und Geschoss bleiben fest. Beim Übernehmen werden Modellmaße zurückgesetzt.",
-  );
-  const field = node("textarea", "");
-  field.style.cssText = "width:100%;height:40vh;font-family:monospace";
-  field.value = JSON.stringify(
+  const root = node("div", "");
+  root.className = "profile";
+  const current = () =>
+    dialog.open && root.isConnected && sources[i]?.objects?.[id] === o;
+  let value = structuredClone(
     v.edits?.find(([j, k]) => i === j && k === id)?.[2] ?? o.bim.source,
-    null,
-    2,
   );
-  const apply = async (value) => {
-    if (value !== undefined) await variant(i, id, value);
-    if (!dialog.open || !field.isConnected || sources[i]?.objects?.[id] !== o)
-      return;
+  let input = {};
+  const apply = async (next) => {
+    if (next !== undefined) await variant(i, id, next);
+    if (!current()) return;
     change(() => {
       v.edits = (v.edits || []).filter(([j, k]) => i !== j || k !== id);
-      if (value !== undefined && !same(value, o.bim.source))
-        v.edits.push([i, id, value]);
+      if (next !== undefined && !same(next, o.bim.source))
+        v.edits.push([i, id, next]);
       v.measures = v.measures.filter((m) => m.page);
     });
     dialog.close();
   };
-  button("Prüfen und übernehmen", () => apply(JSON.parse(field.value)));
-  button("Quelle wiederherstellen", () => apply());
+  async function refresh(action = "") {
+    const scroll = root.querySelector(".fields")?.scrollTop || 0;
+    root.inert = true;
+    let form;
+    try {
+      form = await api({
+        op: "variant",
+        spec: o.bim,
+        value,
+        form: true,
+        input,
+        action,
+      });
+    } finally {
+      root.inert = false;
+    }
+    if (!current()) return;
+    input = {};
+    value = form.value;
+    root.replaceChildren();
+    $("#feedback").textContent = form.error;
+    node(
+      "p",
+      "Maße in PLAN-Koordinaten. Beim Übernehmen werden Modellmaße zurückgesetzt. Geänderte Ausschnitte betreffen nur den Wandkörper.",
+      root,
+    );
+    const bar = node("div", "", root);
+    bar.className = "bar";
+    button("Vorschau berechnen", () => refresh(), bar);
+    const accept = button(
+      "Übernehmen",
+      async () => {
+        root.inert = true;
+        try {
+          await apply(value);
+        } finally {
+          root.inert = false;
+        }
+      },
+      bar,
+    );
+    accept.disabled = !!form.error;
+    button("Quelle wiederherstellen", () => apply(undefined), bar);
+    button("Abbrechen", () => dialog.close(), bar);
+    const grid = node("div", "", root);
+    grid.className = "profileGrid";
+    const fields = node("div", "", grid);
+    fields.className = "fields";
+    const preview = node("div", "", grid);
+    for (const r of form.rows) {
+      if (r.kind === "group") {
+        node("h4", r.label, fields);
+        continue;
+      }
+      if (r.kind === "action") {
+        button(r.label, () => refresh(r.key), fields);
+        continue;
+      }
+      const label = node(
+        "label",
+        r.label + (r.unit ? " · " + r.unit : ""),
+        fields,
+      );
+      const field = node(r.kind === "choice" ? "select" : "input", "", label);
+      if (r.kind === "choice") {
+        node("option", "Auswählen", field).value = "";
+        for (const [key, text] of r.choices)
+          node("option", text, field).value = key;
+      } else if (r.kind !== "text") field.inputMode = "decimal";
+      field.value = r.text;
+      field.dataset.field = r.key;
+      field.oninput = () => {
+        input[r.key] = field.value;
+        accept.disabled = true;
+        preview.textContent =
+          "Eingaben geändert. Bitte Vorschau neu berechnen.";
+      };
+      if (r.error) {
+        field.setAttribute("aria-invalid", "true");
+        node("span", r.error, label).className = "problem";
+      }
+    }
+    fields.scrollTop = scroll;
+    if (form.error) {
+      preview.textContent = form.error;
+      if (!action) fields.querySelector("[aria-invalid]")?.focus();
+      return;
+    }
+    node("h4", "Geometrievorschau", preview);
+    const c = node("canvas", "", preview);
+    c.width = 800;
+    c.height = 480;
+    const ctx = c.getContext("2d");
+    ctx.strokeStyle = "#146f75";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (const [[x, y], [a, b]] of form.lines) {
+      ctx.moveTo(x * 800, y * 800);
+      ctx.lineTo(a * 800, b * 800);
+    }
+    ctx.stroke();
+    for (const line of form.info) node("p", line, preview);
+  }
+  await refresh();
 }
 function index() {
   const [a, b] = sources.map((x) => ({ ...x?.objects })),

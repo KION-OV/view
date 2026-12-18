@@ -16,6 +16,9 @@ pub struct Objekt {
     pub ebene: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bim: Option<serde_json::Value>,
+    // Exact imported edge order for undo, including ordinary straight walls.
+    #[serde(skip)]
+    pub original: Option<Box<Objekt>>,
     pub parts: Vec<usize>,
     pub blocked: bool,
     pub flaechen: Vec<[P; 3]>,
