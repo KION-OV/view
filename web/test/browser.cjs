@@ -165,6 +165,14 @@ async function test() {
     await p.locator("#sections summary").first().click();
     await p.waitForSelector("#sections pre");
     assert.match(await p.innerText("#sections"), /Kante 1/);
+    await p.click("#reset");
+    await p.click("#tilt");
+    const fields = p.locator("#free input");
+    for (const [i, n] of ["0", "2", "0", "0"].entries())
+      await fields.nth(i).fill(n);
+    await p.click("#usePlane");
+    await p.waitForSelector('#sections:has-text("Δ Frei")');
+    assert.match(await p.innerText("#sections"), /B − A 0,6000 m²/);
     for (const [width, height] of [
       [1440, 900],
       [1280, 720],
@@ -195,7 +203,7 @@ async function test() {
       null,
       { timeout: 30000 },
     );
-    assert.equal(await b.locator("#cuts input").nth(1).inputValue(), "0");
+    assert.equal(await b.locator("#free input").nth(1).inputValue(), "2");
     await p.click("#account");
     await p.getByText("Widerrufen").click();
     await p.waitForSelector("#dialog", { state: "hidden" });

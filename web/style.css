@@ -358,3 +358,15 @@ dialog p {
 #sections pre {
   font-size: 12px;
 }
+
+#free input {
+  width: 88px;
+}
+#free span {
+  font-size: 11px;
+  color: #425870;
+}
+#sections .blocked {
+  color: #9e3f0b;
+  font-weight: 600;
+}

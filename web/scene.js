@@ -1,17 +1,23 @@
+const sameCut = (m, v) =>
+  !m.planes || JSON.stringify(m.planes) === JSON.stringify([v.cut, v.free]);
 // Coordinates stay in project metres. Only projection subtracts the camera centre.
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 export const distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 function clip(poly, cuts, line = false) {
-  for (let i = 0; i < 3 && poly.length; i++) {
+  for (let i = 0; i < cuts.length && poly.length; i++) {
     const h = cuts[i];
     if (h === null) continue;
     const out = [];
     for (let j = 0; j < poly.length; j++) {
       const a = poly[j],
         b = poly[(j + 1) % poly.length];
-      if (a[i] <= h) out.push(a);
-      if ((!line || !j) && a[i] <= h !== b[i] <= h)
-        out.push(mix(a, b, (h - a[i]) / (b[i] - a[i])));
+      const side = (p) =>
+        i < 3 ? p[i] - h : h[0] * p[0] + h[1] * p[1] + h[2] * p[2] - h[3];
+      const da = side(a),
+        db = side(b);
+      if (da <= 1e-9) out.push(a);
+      if ((!line || !j) && da <= 1e-9 !== db <= 1e-9)
+        out.push(mix(a, b, Math.max(0, Math.min(1, da / (da - db)))));
     }
     poly = out;
   }
@@ -40,6 +46,12 @@ const colors = {
   selected: [0, 162, 183],
 };
 export function draw(canvas, v, items, pdf, start) {
+  const planes = [...v.cut];
+  if (v.free) {
+    const [x, y, z, h] = v.free,
+      len = Math.hypot(x, y, z);
+    planes.push([x / len, y / len, z / len, h]);
+  }
   const ctx = canvas.getContext("2d"),
     w = (canvas.width = canvas.clientWidth),
     h = (canvas.height = canvas.clientHeight);
@@ -134,7 +146,7 @@ export function draw(canvas, v, items, pdf, start) {
     }
     items.forEach(({ id, o, color }, index) => {
       for (const face of o.flaechen) {
-        const p = clip(face, v.cut).map(project);
+        const p = clip(face, planes).map(project);
         for (let i = 2; i < p.length; i++)
           triangle(
             p[0],
@@ -169,7 +181,7 @@ export function draw(canvas, v, items, pdf, start) {
         ? [...o.kanten, ...outlines]
         : o.kanten
       ).entries()) {
-        const [p, q] = clip(edge, v.cut, true);
+        const [p, q] = clip(edge, planes, true);
         if (!p || !q) continue;
         const a = project(p),
           b = project(q),
@@ -256,7 +268,11 @@ export function draw(canvas, v, items, pdf, start) {
   ctx.lineWidth = 2;
   for (const m of v.measures) {
     if (m.page !== (v.mode === "PDF" ? v.page : 0)) continue;
-    if (!m.page && clip([m.a, m.b], v.cut, true).length !== 2) continue;
+    if (
+      !m.page &&
+      (!sameCut(m, v) || clip([m.a, m.b], planes, true).length !== 2)
+    )
+      continue;
     const [x, y] = screen(m.a),
       [u, t] = screen(m.b);
     ctx.strokeStyle = "#c55615";

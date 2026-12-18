@@ -145,7 +145,12 @@ pub(crate) fn prism(rings: Vec<Vec<P>>, delta: P, at: impl Fn(P) -> Option<P>) -
                 let [a, b, c, d] =
                     [pair[0].1, pair[1].1, pair[1].2, pair[0].2].map(|p| at(add(p, z)));
                 let (a, b, c, d) = (a?, b?, c?, d?);
-                faces.extend([[a, b, c], [a, c, d]]);
+                if a != b && b != c && a != c {
+                    faces.push([a, b, c])
+                }
+                if a != c && c != d && a != d {
+                    faces.push([a, c, d])
+                }
             }
         }
     }
@@ -161,6 +166,7 @@ fn mapped<'a>(
     used: &mut std::collections::BTreeSet<&'a str>,
     depth: usize,
     budget: &mut usize,
+    sizes: &mut Vec<usize>,
 ) -> Option<Mesh> {
     if depth > 24 {
         return None;
@@ -168,7 +174,11 @@ fn mapped<'a>(
     *budget = budget.checked_sub(1)?;
     let (kind, v) = t.get(id)?;
     if *kind != "IFCMAPPEDITEM" {
-        return body(t, id, place, s);
+        let mesh = body(t, id, place, s)?;
+        if !mesh.1.is_empty() {
+            sizes.push(mesh.1.len());
+        }
+        return Some(mesh);
     }
     let ("IFCREPRESENTATIONMAP", map) = t.get(v.first()?)? else {
         return None;
@@ -250,7 +260,7 @@ fn mapped<'a>(
     };
     let mut mesh = Mesh::default();
     for child in refs(r.get(3)?) {
-        let (edges, faces) = mapped(t, child, "$", 1., used, depth + 1, budget)?;
+        let (edges, faces) = mapped(t, child, "$", 1., used, depth + 1, budget, sizes)?;
         for (a, b) in edges {
             mesh.0.push((apply(a)?, apply(b)?))
         }
@@ -425,6 +435,7 @@ pub(crate) fn wall(o: &mut Objekt, cuts: &[Vec<P>]) -> Option<()> {
             hi[1].min(h),
         ));
     }
+    o.parts.clear();
     (o.kanten, o.flaechen) = prism(rings, [0., 0., d], |p| {
         Some(std::array::from_fn(|i| {
             origin[i] + p[0] * x[i] + p[1] * z[i] + p[2] * y[i]
@@ -439,12 +450,14 @@ fn resolve_meshes(d: &mut Datei, s: &str, ids: BTreeMap<String, String>) -> R<()
         process(s.as_bytes(), &ProcessingRequest::full_pass(), &mut ())
     })
     .map_err(|_| "Fehler beim Auflösen der IFC-Geometrie")?;
+    let mut incomplete = false;
     if let Some(diag) = &model.stats.geometry_diagnostics {
         if diag.total_csg_failures > 0
             || diag.silent_no_ops > 0
             || diag.total_unsupported_items > 0
             || diag.total_budget_refusals > 0
         {
+            incomplete = true;
             d.warn.push(format!("IFC-Netze prüfen · {} boolesche Fehler, {} unveränderte Schnitte, {} unbekannte Teile, {} Größenlimits",diag.total_csg_failures,diag.silent_no_ops,diag.total_unsupported_items,diag.total_budget_refusals));
         }
     }
@@ -478,6 +491,8 @@ fn resolve_meshes(d: &mut Datei, s: &str, ids: BTreeMap<String, String>) -> R<()
         let Some(o) = d.obj.get_mut(key) else {
             continue;
         };
+        o.parts.clear();
+        o.blocked |= incomplete;
         o.flaechen = sets.remove(key).unwrap_or_default();
         let mut edges = BTreeMap::new();
         for &[a, b, c] in &o.flaechen {
@@ -722,8 +737,23 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                     }
                     for b in refs(r.get(3).unwrap_or(&"$")) {
                         let mut budget = 16384;
-                        match mapped(&t, b, a[5], scale, &mut represented, 0, &mut budget) {
+                        let mut sizes = vec![];
+                        match mapped(
+                            &t,
+                            b,
+                            a[5],
+                            scale,
+                            &mut represented,
+                            0,
+                            &mut budget,
+                            &mut sizes,
+                        ) {
                             Some((edges, faces)) => {
+                                let mut end = o.flaechen.len();
+                                for size in sizes {
+                                    end += size;
+                                    o.parts.push(end);
+                                }
                                 o.kanten.extend(edges);
                                 o.flaechen.extend(faces)
                             }
@@ -749,10 +779,13 @@ pub fn lesen(d: &mut Datei, s: &str) -> R<()> {
                             {
                                 complex.insert(id.to_string(), key.to_string());
                             }
-                            None => d.warn.push(format!(
-                                "{key} · {b} {} ausgelassen",
-                                t.get(b).map_or("unbekannt", |v| v.0)
-                            )),
+                            None => {
+                                o.blocked = true;
+                                d.warn.push(format!(
+                                    "{key} · {b} {} ausgelassen",
+                                    t.get(b).map_or("unbekannt", |v| v.0)
+                                ))
+                            }
                         }
                     }
                 }

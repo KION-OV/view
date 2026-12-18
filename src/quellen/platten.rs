@@ -81,7 +81,7 @@ fn area(p: &[P]) -> f64 {
         .abs()
         * 0.5
 }
-fn crosses((a, b): (P, P), (c, d): (P, P)) -> bool {
+pub(super) fn crosses((a, b): (P, P), (c, d): (P, P)) -> bool {
     let side = |p: P, q: P, r: P| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
     (0..2).all(|i| a[i].min(b[i]) <= c[i].max(d[i]) && c[i].min(d[i]) <= a[i].max(b[i]))
         && side(a, b, c) * side(a, b, d) <= 0.

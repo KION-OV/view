@@ -30,6 +30,8 @@ struct Blick {
     #[serde(default)]
     azimut: f32,
     #[serde(default)]
+    free: crate::schnitt::Free,
+    #[serde(default)]
     x: Option<f64>,
     #[serde(default)]
     y: Option<f64>,
@@ -37,6 +39,8 @@ struct Blick {
     draht: bool,
     #[serde(default)]
     isoliert: bool,
+    #[serde(default)]
+    edits: BTreeMap<String, Value>,
     #[serde(default)]
     korrekturen: BTreeMap<String, [Option<f64>; 3]>,
     #[serde(default)]
@@ -98,7 +102,7 @@ fn pruefen(q: &Value, d: &Datei) -> R<()> {
     let mut ids = BTreeSet::new();
     for id in q["focus"].as_array().ok_or("Auswahl fehlt")? {
         let k = id.as_str().ok_or("Objektkennung fehlt")?;
-        if !ids.insert(k) || !d.obj.contains_key(k) {
+        if k.starts_with("lokal:") || !ids.insert(k) || !d.obj.contains_key(k) {
             return Err("Auswahl ist nicht eindeutig auflösbar.".into());
         }
     }
@@ -154,6 +158,8 @@ pub struct View {
     queue: std::collections::VecDeque<(usize, PathBuf)>,
     erwartet: Option<[Option<Quelle>; 3]>,
     szene: szene::Szene,
+    applied: BTreeMap<String, Value>,
+    editor: BTreeMap<String, String>,
     ki: astra::Astra,
     neuer_name: String,
     daten: [Option<Datei>; 3],
@@ -216,6 +222,7 @@ impl View {
             self.b.ebene.clear();
             self.b.aus.remove(id);
             self.kandidat.clear();
+            self.editor.clear();
             self.filter.clear();
             self.notiere(alt)
         }
@@ -295,6 +302,7 @@ impl View {
         self.vorschlag = None;
         self.punkt = None;
         self.kandidat.clear();
+        self.editor.clear();
         self.fehlerbild = false;
         self.info.clear()
     }
@@ -522,7 +530,17 @@ impl View {
             let q = self.b.auftrag.as_ref().ok_or("PLAN-Auftrag fehlt")?;
             let live = self.live(&self.b)?;
             let focus = q["focus"].as_array().ok_or("Fokus fehlt")?;
-            if !live.obj.contains_key(&self.b.id)
+            if !self.b.edits.is_empty()
+                || self.b.archiv.iter().any(|entry| {
+                    entry["blick"]["edits"]
+                        .as_object()
+                        .is_some_and(|m| !m.is_empty())
+                })
+            {
+                return Err("Lokale Geometrievarianten vor PLAN-Rückgabe zurücksetzen.".into());
+            }
+            if self.b.id.starts_with("lokal:")
+                || !live.obj.contains_key(&self.b.id)
                 || !focus.is_empty() && !focus.iter().any(|x| x == &self.b.id)
             {
                 return Err("Gültiges Objekt aus dem Auftrag auswählen.".into());
@@ -591,6 +609,7 @@ impl View {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         self.poll(ui.ctx());
+        self.sync_forms();
         if self.laden.is_none() && self.wechsel.is_none() {
             if let Some((slot, p)) = self.queue.pop_front() {
                 self.laden(ui.ctx(), slot, p);
@@ -1093,9 +1112,46 @@ impl View {
                 self.b.azimut = 0.;
             }
             if ui.button("Schnitte aus").clicked() {
+                self.b.free = None;
                 self.b.schnitt = None;
                 self.b.x = None;
                 self.b.y = None
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(self.b.free.is_some(), "Freier Schnitt")
+                .clicked()
+            {
+                self.b.free = if self.b.free.is_some() {
+                    None
+                } else {
+                    Some([0., 0., 1., 0.])
+                }
+            }
+            if let Some(q) = &mut self.b.free {
+                for (i, label) in ["Nx", "Ny", "Nz", "Abstand m"].iter().enumerate() {
+                    ui.label(*label);
+                    ui.add(
+                        DragValue::new(&mut q[i])
+                            .range(-999_999_999.0..=999_999_999.0)
+                            .speed(0.01)
+                            .max_decimals(8),
+                    );
+                }
+                if ui.button("Seite wechseln").clicked() {
+                    *q = q.map(|x| -x)
+                }
+                if crate::schnitt::cuts([None; 3], Some(*q)).is_none() {
+                    ui.colored_label(
+                        crate::design::WARNUNG,
+                        "Normalenvektor fehlt. Schnitt und Speichern gesperrt.",
+                    );
+                } else {
+                    ui.small(
+                        "Normale wird normiert. Abstand vom Projektnull entlang der Normalen.",
+                    );
+                }
             }
         });
     }
@@ -1467,6 +1523,7 @@ pub fn check(files: Vec<(usize, PathBuf)>) -> R<()> {
         }
     }
     v.validiere(&v.b)?;
+    v.sync_forms();
     println!(
         "{}",
         json!({"module":"view","sources":v.quellen(),"objects":v.daten.iter().flatten().map(|d|d.obj.len()).collect::<Vec<_>>(),"warnings":v.daten.iter().flatten().flat_map(|d|&d.warn).collect::<Vec<_>>(),"evidence":v.belege()})

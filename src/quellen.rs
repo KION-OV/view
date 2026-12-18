@@ -1,3 +1,4 @@
+pub(crate) mod bim;
 mod platten;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,10 @@ pub struct Objekt {
     pub name: String,
     pub art: String,
     pub ebene: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bim: Option<serde_json::Value>,
+    pub parts: Vec<usize>,
+    pub blocked: bool,
     pub flaechen: Vec<[P; 3]>,
     pub eigenschaften: BTreeMap<String, String>,
     pub kanten: Vec<(P, P)>,
@@ -24,7 +29,9 @@ pub struct Objekt {
 impl Objekt {
     pub fn gleiche_geometrie(&self, other: &Self) -> bool {
         let punkt = |p: &P, q: &P| p.iter().zip(q).all(|(a, b)| (a - b).abs() <= 1e-7);
-        self.kanten.len() == other.kanten.len()
+        self.parts == other.parts
+            && self.blocked == other.blocked
+            && self.kanten.len() == other.kanten.len()
             && self
                 .kanten
                 .iter()
@@ -163,6 +170,15 @@ impl Datei {
                     .iter()
                     .map(|(k, r)| (k.clone(), format!("{:x}", Sha256::digest(&r.payload))))
                     .collect();
+                let items = bild
+                    .rows
+                    .iter()
+                    .map(|(k, r)| {
+                        let mut v: serde_json::Value =
+                            serde_json::from_slice(&r.payload).map_err(|e| e.to_string())?;
+                        Ok((k.clone(), (r.local, r.floor as usize, v["item"].take())))
+                    })
+                    .collect::<R<BTreeMap<_, _>>>()?;
                 let plan = crate::plan::Plan::aus_bild(bild, rev, &false.into())?;
                 d.info.projekt = plan.bezug.projekt_id;
                 d.info.revision = plan.bezug.revision;
@@ -258,10 +274,14 @@ impl Datei {
                         .and_then(|o| crate::ifc::wall(o, &points))
                         .is_none()
                     {
+                        if let Some(o) = d.obj.get_mut(&k) {
+                            o.blocked = true;
+                        }
                         d.warn.push(format!("{k} · Öffnung nicht abgezogen"))
                     }
                 }
                 platten::read(&mut d, &kopf, &plan.ebenen, &z)?;
+                bim::read(&mut d, &kopf, &plan.ebenen, &z, &items)?;
             }
             "ifc" if !pdf => {
                 let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;

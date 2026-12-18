@@ -20,7 +20,9 @@ impl View {
         let s = &d.info;
         let q = crate::planauftrag::auftrag("view", &s.projekt, &s.revision, &s.intern)?;
         for id in q["focus"].as_array().ok_or("Fokus fehlt")? {
-            if !d.obj.contains_key(id.as_str().ok_or("Kennung fehlt")?) {
+            if id.as_str().is_some_and(|s| s.starts_with("lokal:"))
+                || !d.obj.contains_key(id.as_str().ok_or("Kennung fehlt")?)
+            {
                 return Err(format!("PLAN-Auswahl {id} fehlt im Modell."));
             }
         }
@@ -66,9 +68,41 @@ impl View {
         };
         self.daten[slot].as_ref()?.obj.get(&key[1..])
     }
+    pub(super) fn sync_forms(&mut self) {
+        if self.applied == self.b.edits {
+            return;
+        }
+        for key in self
+            .applied
+            .keys()
+            .chain(self.b.edits.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            if self.applied.get(key) == self.b.edits.get(key) {
+                continue;
+            }
+            let i = usize::from(key.starts_with('1'));
+            if let Some(o) = self.daten[i]
+                .as_mut()
+                .and_then(|d| d.obj.get_mut(&key[1..]))
+            {
+                if let Some(spec) = &o.bim {
+                    *o = self
+                        .b
+                        .edits
+                        .get(key)
+                        .and_then(|v| bim::build(spec, v).ok())
+                        .unwrap_or_else(|| bim::original(spec));
+                }
+            }
+        }
+        self.applied = self.b.edits.clone();
+        self.szene = Default::default();
+        self.editor.clear();
+    }
     pub(super) fn validiere(&self, b: &Blick) -> R<()> {
-        if !crate::schnitt::valid([b.x, b.y, b.schnitt]) {
-            return Err("Schnittposition außerhalb des Projektbereichs".into());
+        if crate::schnitt::cuts([b.x, b.y, b.schnitt], b.free).is_none() {
+            return Err("Schnittposition oder Normalenvektor ungültig".into());
         }
         if b.seite == 0
             || b.seite > self.daten[2].as_ref().map_or(1, |d| d.info.seiten)
@@ -89,6 +123,17 @@ impl View {
         if !b.id.is_empty() && !known(&b.id) || b.aus.iter().any(|k| !known(k)) {
             return Err("Unbekannte Objektkennung.".into());
         }
+        let mut variants = BTreeMap::new();
+        for (key, v) in &b.edits {
+            let spec = self
+                .objekt(key)
+                .and_then(|o| o.bim.as_ref())
+                .ok_or("Geometriebezug fehlt")?;
+            if self.daten.iter().flatten().any(|d| d.info.cde.is_some()) {
+                return Err("Varianten nur mit lokalen Quellen".into());
+            }
+            variants.insert(key.clone(), bim::build(spec, v)?);
+        }
         for (k, v) in &b.korrekturen {
             if self.objekt(k).is_none()
                 || v.iter().enumerate().any(|(i, x)| {
@@ -99,7 +144,12 @@ impl View {
             }
         }
         for (k, j) in b.belege.iter().chain(b.kante.iter()) {
-            if self.objekt(k).and_then(|o| o.kanten.get(*j)).is_none() {
+            if variants
+                .get(k)
+                .or_else(|| self.objekt(k))
+                .and_then(|o| o.kanten.get(*j))
+                .is_none()
+            {
                 return Err("Kante nicht mehr vorhanden".into());
             }
         }
@@ -284,6 +334,31 @@ impl View {
                         for (k, v) in &o.eigenschaften {
                             ui.label(format!("{k} · {v}"));
                         }
+                        if let Some(spec) = &o.bim {
+                            if !self.daten.iter().flatten().any(|d| d.info.cde.is_some()) {
+                                let draft = self.editor.entry(key.clone()).or_insert_with(|| {
+                                    let current = self.b.edits.get(&key).unwrap_or(&spec["source"]);
+                                    serde_json::to_string_pretty(current).unwrap()
+                                });
+                                if let Some(result) = profile_editor(ui, spec, draft) {
+                                    match result {
+                                        Err(e) => self.info = e,
+                                        Ok(value) => {
+                                            if value == spec["source"] {
+                                                self.b.edits.remove(&key);
+                                            } else {
+                                                self.b.edits.insert(key.clone(), value);
+                                            }
+                                            self.b.belege.retain(|(k, _)| k != &key);
+                                            self.b.kante = None;
+                                            self.editor.remove(&key);
+                                            self.info = "Lokales Profil aktualisiert".into();
+                                            ui.ctx().request_repaint();
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let mut values = self.b.korrekturen.get(&key).copied().unwrap_or_default();
                         let source = [o.breite, o.hoehe, o.bruestung];
                         for (j, name) in ["Breite", "Höhe", "Brüstung"].into_iter().enumerate() {
@@ -331,4 +406,19 @@ impl View {
             ui.small("Lokale Maße ergänzen den Vergleich. Die Modellgeometrie bleibt unverändert.");
         }
     }
+}
+
+fn profile_editor(ui: &mut Ui, spec: &Value, text: &mut String) -> Option<R<Value>> {
+    ui.collapsing("Profil lokal korrigieren",|ui|{
+        ui.label("PLAN-Parameter in Metern. Kennung und Ebene bleiben fest. Übernehmen verwirft Kantenmaße dieses Bauteils.");
+        ui.add(TextEdit::multiline(text).desired_rows(9).desired_width(ui.available_width()));
+        if ui.button("Quellprofil wiederherstellen").clicked(){
+            return Some(Ok(spec["source"].clone()));
+        }
+        if !ui.button("Prüfen und übernehmen").clicked(){return None}
+        Some(serde_json::from_str::<Value>(text).map_err(|e|e.to_string()).and_then(|v|{
+            if v!=spec["source"]{bim::build(spec,&v)?;}
+            Ok(v)
+        }))
+    }).body_returned.flatten()
 }

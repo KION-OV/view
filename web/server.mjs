@@ -221,6 +221,15 @@ async function action(q, api, person) {
       ai: !!env.KIONOV_LLM_PORT,
       projects: local ? [] : (await api({ op: "liste" })).projekte,
     };
+  if (q.op === "variant") {
+    check(!q.refs?.some(Boolean) && !q.key);
+    return JSON.parse(
+      await worker(
+        ["variant"],
+        JSON.stringify({ spec: q.spec, value: q.value }),
+      ),
+    );
+  }
   if (q.op === "astra" || q.op === "sections") {
     if (q.op === "astra")
       check(env.KIONOV_LLM_PORT, "Kein lokales Modell konfiguriert.");
@@ -238,7 +247,13 @@ async function action(q, api, person) {
         ? JSON.parse(
             await worker(
               ["sections"],
-              JSON.stringify({ planes: q.planes, objects: q.objects }),
+              JSON.stringify({
+                planes: q.planes,
+                objects: q.objects,
+                free: q.free,
+                parts: q.parts,
+                blocked: q.blocked,
+              }),
             ),
           )
         : JSON.parse(

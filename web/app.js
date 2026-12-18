@@ -40,6 +40,7 @@ const fresh = () => ({
   yaw: 0.55,
   pitch: 0.52,
   cut: [null, null, null],
+  free: null,
   floor: "Alle Geschosse",
   diff: "Alle",
   id: "",
@@ -225,10 +226,65 @@ function back(a, b) {
 }
 $("#undo").onclick = () => back(history, future);
 $("#redo").onclick = () => back(future, history);
+const variants = new WeakMap();
+const state = () => JSON.stringify([v.pairs, v.edits]);
+async function variant(i, id, value) {
+  const o = sources[i]?.objects?.[id];
+  check(
+    (i === 0 || i === 1) && o?.bim && !refs().some(Boolean) && !key,
+    "Lokales Profil fehlt",
+  );
+  let cache = variants.get(o);
+  if (!cache) {
+    cache = new Map();
+    variants.set(o, cache);
+  }
+  const name = JSON.stringify(value);
+  if (cache.has(name)) return;
+  const result = await api({ op: "variant", spec: o.bim, value });
+  check(result.object && result.object.name === id, result.problem);
+  check(sources[i]?.objects?.[id] === o);
+  cache.set(name, result.object);
+}
+function editForm(i, id) {
+  const o = sources[i].objects[id];
+  modal("Lokales Profil · " + id);
+  node(
+    "p",
+    "Maße in Metern. Kennung und Geschoss bleiben fest. Beim Übernehmen werden Modellmaße zurückgesetzt.",
+  );
+  const field = node("textarea", "");
+  field.style.cssText = "width:100%;height:40vh;font-family:monospace";
+  field.value = JSON.stringify(
+    v.edits?.find(([j, k]) => i === j && k === id)?.[2] ?? o.bim.source,
+    null,
+    2,
+  );
+  const apply = async (value) => {
+    if (value !== undefined) await variant(i, id, value);
+    if (!dialog.open || !field.isConnected || sources[i]?.objects?.[id] !== o)
+      return;
+    change(() => {
+      v.edits = (v.edits || []).filter(([j, k]) => i !== j || k !== id);
+      if (value !== undefined && !same(value, o.bim.source))
+        v.edits.push([i, id, value]);
+      v.measures = v.measures.filter((m) => m.page);
+    });
+    dialog.close();
+  };
+  button("Prüfen und übernehmen", () => apply(JSON.parse(field.value)));
+  button("Quelle wiederherstellen", () => apply());
+}
 function index() {
-  const [a, b] = sources.map((x) => x?.objects || {}),
+  const [a, b] = sources.map((x) => ({ ...x?.objects })),
     pairs = new Map(v.pairs),
     used = new Set(pairs.values());
+  for (const [i, id, value] of v.edits || []) {
+    const map = i === 0 ? a : b;
+    const o = variants.get(map[id])?.get(JSON.stringify(value));
+    check(o, "Profil noch nicht geprüft");
+    map[id] = o;
+  }
   rows = [];
   function row(id, A, B, to) {
     const diff =
@@ -258,7 +314,7 @@ function index() {
   }
   for (const [id, B] of Object.entries(b))
     if (!Object.hasOwn(a, id) && !used.has(id)) row(id, null, B, id);
-  rows.pairState = JSON.stringify(v.pairs);
+  rows.pairState = state();
   rows.sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
 }
 function visible(r) {
@@ -270,9 +326,14 @@ function visible(r) {
     (v.diff === "Alle" || r.diff === v.diff)
   );
 }
-// Results belong to one immutable pair of sources and three clipping planes.
+// Results belong to one immutable pair of sources and their active clipping planes.
 // Discard late replies on source changes, undo, revocation or a new section.
 let cuts = null;
+const planeOK = (p) =>
+  Array.isArray(p) &&
+  p.length === 4 &&
+  p.every((x) => Number.isFinite(x) && Math.abs(x) < 1e9) &&
+  Math.hypot(...p.slice(0, 3)) >= 1e-9;
 const positionOK = (x) =>
   x === null || (Number.isFinite(x) && Math.abs(x) < 1e9);
 const metric = (x) =>
@@ -320,7 +381,24 @@ function reportCuts() {
     if (!o) continue;
     node("b", side + " · " + sources[i].info.revision, el);
     for (const s of cuts.results.get(o) || []) {
-      const plane = "XYZ"[s.axis] + " = " + metric(s.level) + " m";
+      const plane =
+        ["X", "Y", "Z", "Frei"][s.axis] + " = " + metric(s.level) + " m";
+      if (s.axis === 3)
+        node("p", "Normale " + s.normal.map(metric).join(" / "), el);
+      if (s.warning) {
+        node("p", plane + " · Gesperrt · " + s.warning, el).className =
+          "blocked";
+        continue;
+      }
+      if (s.parts > 1 || s.shells > 1)
+        node(
+          "p",
+          s.parts +
+            " Teilkörper · " +
+            s.shells +
+            " Hüllen · vereinigter Schnitt",
+          el,
+        );
       if (s.net == null) {
         node(
           "p",
@@ -376,17 +454,24 @@ function reportCuts() {
       }
     }
   }
-  for (let j = 0; j < 3; j++)
+  for (let j = 0; j < 4; j++)
     if (values.every((v) => Number.isFinite(v[j])))
       node(
         "p",
-        "Δ " + "XYZ"[j] + " · B − A " + area(values[1][j] - values[0][j]),
+        "Δ " +
+          ["X", "Y", "Z", "Frei"][j] +
+          " · B − A " +
+          area(values[1][j] - values[0][j]),
         el,
       );
 }
 function updateSections() {
-  const token = JSON.stringify([generation, hashes(), v.cut]);
-  if (v.mode === "PDF" || v.cut.every((x) => x === null) || !rows.length) {
+  const token = JSON.stringify([generation, hashes(), v.cut, v.free, v.edits]);
+  if (
+    v.mode === "PDF" ||
+    (!v.free && v.cut.every((x) => x === null)) ||
+    !rows.length
+  ) {
     cuts = null;
     reportCuts();
     return;
@@ -407,9 +492,7 @@ function updateSections() {
     try {
       await recheckBridge(refs());
       if (cuts !== task) return;
-      const models = sources
-        .slice(0, 2)
-        .flatMap((s) => Object.values(s?.objects || {}));
+      const models = rows.flatMap((r) => [r.A, r.B]).filter(Boolean);
       let i = 0;
       while (i < models.length) {
         const batch = [];
@@ -425,6 +508,9 @@ function updateSections() {
             refs: refs(),
             key,
             planes: v.cut,
+            free: v.free,
+            parts: batch.map((o) => o.parts || []),
+            blocked: batch.map((o) => !!o.blocked),
             objects: batch.map((o) => o.flaechen),
           }),
         );
@@ -589,7 +675,7 @@ function detail(r) {
   return t.filter(Boolean).join("\n");
 }
 function render() {
-  if (rows.pairState !== JSON.stringify(v.pairs)) index();
+  if (rows.pairState !== state()) index();
   const box = $("#slots");
   box.replaceChildren();
   slots.forEach((l, i) => {
@@ -628,12 +714,26 @@ function render() {
   f.value = v.floor;
   tree();
   $("#detail").textContent = detail(selected());
+  const row = selected();
+  if (row && !refs().some(Boolean) && !key)
+    for (const [i, obj] of [row.A, row.B].entries()) {
+      if (obj?.bim)
+        button(
+          ["A", "B"][i] + " · Profil lokal korrigieren",
+          () => editForm(i, i ? row.to : row.id),
+          $("#detail"),
+        );
+    }
   $("#undo").disabled = !history.length;
   $("#redo").disabled = !future.length;
   for (const s of ["#hide", "#isolate", "#pair"]) $(s).disabled = !selected();
   $("#save").disabled = !sources.some(Boolean);
   $("#sheet").hidden = v.mode !== "PDF";
   $("#cuts").hidden = v.mode === "PDF";
+  $("#free").hidden = v.mode === "PDF" || !v.free;
+  $("#tilt").classList.toggle("active", !!v.free);
+  all("#free input").forEach((a, i) => (a.value = v.free?.[i] ?? ""));
+
   $("#page").textContent =
     v.page +
     " / " +
@@ -679,7 +779,7 @@ $("#file").onchange = run(async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   if (sourceIndex === 3) {
-    check(file.size < 262144);
+    check(file.size < 4194304);
     const pack = JSON.parse(await file.text());
     check(
       pack.schema === "kionov.view-web/1" &&
@@ -687,7 +787,13 @@ $("#file").onchange = run(async (e) => {
         !refs().some(Boolean),
       "Zuerst dieselben Dateien in A, B und PDF öffnen. Prüfsummen stimmen nicht überein.",
     );
-    if (discard()) restore(pack.view);
+    if (discard()) {
+      const snapshot = JSON.stringify(hashes());
+      for (const [i, id, value] of pack.view.edits || [])
+        await variant(i, id, value);
+      check(snapshot === JSON.stringify(hashes()));
+      restore(pack.view);
+    }
   } else
     await load(
       sourceIndex === 4 ? (/\.pdf$/i.test(file.name) ? 2 : 0) : sourceIndex,
@@ -797,7 +903,30 @@ all("#cuts input").forEach((a, i) => {
     if (e.key === "Enter") a.blur();
   };
 });
-$("#reset").onclick = () => change(() => (v.cut = [null, null, null]));
+$("#reset").onclick = () =>
+  change(() => {
+    v.cut = [null, null, null];
+    v.free = null;
+  });
+$("#tilt").onclick = () => {
+  if (!v.free) change(() => (v.free = [0, 0, 1, 0]));
+  $("#free input").focus();
+};
+$("#removePlane").onclick = () => change(() => (v.free = null));
+function applyPlane(reverse) {
+  const p = all("#free input").map((x) => x.valueAsNumber);
+  if (!planeOK(p)) {
+    say("Ungültige Normale oder Position. Die bisherige Ebene gilt weiter.");
+    return;
+  }
+  change(() => (v.free = reverse ? p.map((x) => -x) : p));
+}
+$("#usePlane").onclick = () => applyPlane(false);
+$("#invert").onclick = () => applyPlane(true);
+$("#free").onkeydown = (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") applyPlane(false);
+};
+
 $("#fit").onclick = () =>
   change(() => {
     fit(v, items());
@@ -952,7 +1081,14 @@ canvas.onpointerup = run((e) => {
     );
     say("Kalibriert mit " + fmt(length));
   } else {
-    change(() => v.measures.push({ a: start, b: p, page }));
+    change(() =>
+      v.measures.push({
+        a: start,
+        b: p,
+        page,
+        planes: page ? null : structuredClone([v.cut, v.free]),
+      }),
+    );
     say(fmt(len * (page ? v.cal[page].factor : 1)));
   }
 });
@@ -1232,6 +1368,7 @@ $("#apply").onclick = run(async () => {
   });
 });
 function restore(view) {
+  check(!view?.edits?.length || !refs().some(Boolean));
   const vec = (x, n) =>
     Array.isArray(x) && x.length === n && x.every(Number.isFinite);
   check(
@@ -1243,7 +1380,8 @@ function restore(view) {
       view.span > 0 &&
       view.zoom > 0 &&
       view.cut.length === 3 &&
-      view.cut.every(positionOK),
+      view.cut.every(positionOK) &&
+      (view.free == null || planeOK(view.free)),
   );
   check(
     view.page >= 1 &&
@@ -1280,6 +1418,7 @@ function restore(view) {
   }
   resetChat();
   v = view;
+  v.free ??= null;
   index();
   history = [];
   future = [];

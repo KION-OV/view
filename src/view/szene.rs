@@ -1,7 +1,8 @@
 use super::*;
+use crate::schnitt::{cuts, Cuts, Plane};
 #[derive(Default)]
 pub(super) struct Szene {
-    planes: [Option<f64>; 3],
+    planes: Cuts,
     sections: [BTreeMap<String, Vec<crate::schnitt::Section>>; 2],
     cache: Option<(
         Blick,
@@ -11,21 +12,21 @@ pub(super) struct Szene {
         Vec<(usize, String, Option<usize>)>,
     )>,
 }
-fn cut(a: P, b: P, axis: usize, h: f64) -> P {
-    let t = (h - a[axis]) / (b[axis] - a[axis]);
+fn cut(a: P, b: P, plane: Plane) -> P {
+    let t = plane.side(a) / (plane.side(a) - plane.side(b));
     std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
 }
-fn clip(mut pts: Vec<P>, planes: &[Option<f64>; 3]) -> Vec<P> {
-    for (i, plane) in planes.iter().enumerate() {
+fn clip(mut pts: Vec<P>, planes: &Cuts) -> Vec<P> {
+    for plane in planes {
         if let Some(h) = plane {
             let mut out = vec![];
             for (j, &a) in pts.iter().enumerate() {
                 let b = pts[(j + 1) % pts.len()];
-                if a[i] <= *h {
+                if h.side(a) <= 0. {
                     out.push(a)
                 }
-                if (a[i] <= *h) != (b[i] <= *h) {
-                    out.push(cut(a, b, i, *h))
+                if (h.side(a) <= 0.) != (h.side(b) <= 0.) {
+                    out.push(cut(a, b, *h))
                 }
             }
             pts = out
@@ -108,7 +109,7 @@ impl Raster {
     }
 }
 impl Szene {
-    fn berechne(&mut self, planes: [Option<f64>; 3], data: &[Option<Datei>; 3]) {
+    fn berechne(&mut self, planes: Cuts, data: &[Option<Datei>; 3]) {
         if self.planes == planes {
             return;
         }
@@ -120,22 +121,32 @@ impl Szene {
         for (i, d) in data[..2].iter().enumerate() {
             let Some(d) = d else { continue };
             for (id, o) in &d.obj {
-                self.sections[i].insert(id.clone(), crate::schnitt::sections(&o.flaechen, planes));
+                self.sections[i].insert(
+                    id.clone(),
+                    crate::schnitt::calculate(&o.flaechen, &o.parts, planes, o.blocked),
+                );
             }
         }
     }
     pub(super) fn report(&mut self, ui: &mut Ui, b: &Blick, data: &[Option<Datei>; 3]) {
-        if b.pdf || [b.x, b.y, b.schnitt].iter().all(Option::is_none) {
+        let Some(planes) = cuts([b.x, b.y, b.schnitt], b.free) else {
+            ui.colored_label(
+                crate::design::WARNUNG,
+                "Ungültige Ebene · Auswertung gesperrt",
+            );
+            return;
+        };
+        if b.pdf || planes.iter().all(Option::is_none) {
             return;
         }
-        self.berechne([b.x, b.y, b.schnitt], data);
+        self.berechne(planes, data);
         ui.strong("Schnittflächen · Projektmaße");
         ui.small("Orange markiert die verbleibende Fläche bis zu den aktiven Ebenen. Werte je Bauteil, ohne Verrechnung überlappender Körper.");
         let mut keys = [b.id.as_str(), b.id.as_str()];
         if let Some(old) = b.paare.get(&b.id) {
             keys[0] = old.as_str()
         }
-        let mut values = [[None; 3]; 2];
+        let mut values = [[None; 4]; 2];
         for i in 0..2 {
             let Some(d) = &data[i] else { continue };
             let label = ["A", "B"][i];
@@ -154,10 +165,23 @@ impl Szene {
             };
             ui.label(format!("{label} · {} · {}", d.info.revision, keys[i]));
             for s in results {
-                let axis = ["X", "Y", "Z"][s.axis];
+                let axis = ["X", "Y", "Z", "Frei"][s.axis];
                 ui.strong(format!("{axis} = {:.5} m", s.level));
+                if s.axis == 3 {
+                    ui.small(format!("Normale {:.6?}", s.normal));
+                }
+                if let Some(reason) = s.warning {
+                    ui.colored_label(crate::design::WARNUNG, format!("Gesperrt · {reason}"));
+                    continue;
+                }
+                if s.parts > 1 || s.shells > 1 {
+                    ui.small(format!(
+                        "{} Teilkörper · {} Hüllen · vereinigter Schnitt",
+                        s.parts, s.shells
+                    ));
+                }
                 let Some(net) = s.net else {
-                    ui.label(s.warning.unwrap_or("Keine durchtrennte Fläche"));
+                    ui.label("Keine durchtrennte Fläche");
                     continue;
                 };
                 values[i][s.axis] = Some(net);
@@ -192,7 +216,7 @@ impl Szene {
         if b.id.is_empty() {
             ui.label("Bauteil für Maße und Konturen auswählen.");
         }
-        for (j, axis) in ["X", "Y", "Z"].iter().enumerate() {
+        for (j, axis) in ["X", "Y", "Z", "Frei"].iter().enumerate() {
             if let (Some(a), Some(z)) = (values[0][j], values[1][j]) {
                 ui.strong(format!("Δ {axis} · B − A {:+.5} m²", z - a));
             }
@@ -290,7 +314,7 @@ impl Szene {
                     at(2),
                 ]
             };
-            let planes = [b.x, b.y, b.schnitt];
+            let planes = cuts([b.x, b.y, b.schnitt], b.free).unwrap_or_default();
             self.berechne(planes, daten);
             if !b.draht {
                 for &(i, k, o, sel, old, changed) in &objects {
@@ -365,16 +389,16 @@ impl Szene {
                 };
                 for (j, &(mut a, mut c)) in o.kanten.iter().enumerate() {
                     let mut show = true;
-                    for (axis, h) in planes.iter().enumerate() {
+                    for h in &planes {
                         if let Some(h) = h {
-                            if a[axis] > *h && c[axis] > *h {
+                            if h.side(a) > 0. && h.side(c) > 0. {
                                 show = false;
                                 break;
                             }
-                            if a[axis] > *h {
-                                a = cut(a, c, axis, *h)
-                            } else if c[axis] > *h {
-                                c = cut(a, c, axis, *h)
+                            if h.side(a) > 0. {
+                                a = cut(a, c, *h)
+                            } else if h.side(c) > 0. {
+                                c = cut(a, c, *h)
                             }
                         }
                     }

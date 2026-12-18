@@ -300,10 +300,23 @@ mod tests {
             .unwrap();
             id
         };
+        header["book"]["decken"] = json!({"liste":{"9":{"id":9,"ebene":1,"unterkante":1.0,"kontur":outline,
+ "typ":{"id":"D","name":"Test","schichten":[{"rolle":"tragschicht","stoff":"B","dicke":0.2},{"rolle":"belag","stoff":"H","dicke":0.015}]},
+ "gefaelle":[{"schicht":0,"tiefpunkt":{"x":0,"y":0},"richtung":{"x":1,"y":0},"neigung":0.01}],
+ "oeffnungen":[{"id":1,"name":"Schacht","kontur":[{"x":1,"y":1},{"x":2,"y":1},{"x":2,"y":2},{"x":1,"y":2}],"schichten":[0]}],
+ "raender":[{"kante":0,"schicht":1,"art":{"art":"ruecksprung","abstand":0.1}}]}}});
         let first = save(1, "", &header);
         let a = Datei::lesen(file.clone(), false).unwrap();
         assert!(a.warn.is_empty(), "{:?}", a.warn);
-        assert_eq!(a.obj.len(), 7);
+        assert_eq!(a.obj.len(), 8);
+        let ref_id = "lokal:LOCAL-SLAB/decke/9";
+        let deck = &a.obj[ref_id];
+        assert_eq!(deck.parts.len(), 2);
+        let cut = crate::schnitt::cuts([None, None, Some(1.5)], None).unwrap();
+        let section = &crate::schnitt::calculate(&deck.flaechen, &deck.parts, cut, false)[0];
+        assert_eq!(section.net, Some(31.), "{:?}", section.warning);
+        assert!(deck.eigenschaften["Schicht 2 · belag"].contains("31.2000"));
+        header["book"]["decken"]["liste"]["9"]["unterkante"] = json!(1.3);
         let slab = &a.obj["slab/5"];
         assert_eq!(slab.ebene, "Halle");
         assert_eq!(slab.eigenschaften["Geschosskennung"], "storey/5");
@@ -331,6 +344,7 @@ mod tests {
         assert_eq!(a.info.intern, first);
         assert_eq!(b.info.intern, second);
         assert_eq!(b.info.revision, "D · Stand 2");
+        assert_ne!(deck, &b.obj[ref_id]);
         assert_ne!(a.obj["roof-slab"], b.obj["roof-slab"]);
         assert_eq!(slab, &b.obj["slab/5"]);
         assert_eq!(fs::read(&file).unwrap(), before);
