@@ -6,7 +6,7 @@ publish = false
 description = "KIONOV.view · Plan- und Modellansicht mit KIONOV.plan"
 
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.0", features = ["nativ", "plan"] }
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.1", features = ["nativ", "plan"] }
 earcutr = "=0.5.0"
 i_overlay = "=9.3.0"
 ifc-lite-processing = { version = "=33.0.0", default-features = false }

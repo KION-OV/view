@@ -1,6 +1,6 @@
 # KIONOV Ansicht 3D
 
-`kionov-ansicht3d` 0.2.0 ist der in [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d) gepflegte gemeinsame Viewer für native egui-Anwendungen. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
+`kionov-ansicht3d` 0.2.1 ist der in [KION-OV/ansicht3d](https://github.com/KION-OV/ansicht3d) gepflegte gemeinsame Viewer für native egui-Anwendungen. Der Kern liest keine Projektdateien und fordert keine Rechte an. Das Fachprogramm liefert die sichtbare Geometrie, prüft die Quelle und entscheidet, welche Aktion ein Treffer öffnen darf.
 
 Die Kamera, die Rasterung, das WGPU-Grundgerüst und der Shader gehen auf **KIONOV.plan**, Stand `e37726a`, `Plan-Rust/src/raum.rs` und `Plan-Rust/src/raum/` zurück. Die Fassung aus **KIONOV.struct**, `module/ansicht3d`, ergänzt freie Flächen, Profile, Linien, Punkte, die Trefferprüfung und `kionov.ansicht3d/1`. Die [AGPL-3.0-Lizenz](LICENSE) und die Herkunftsangaben der Quelldateien gehören zur Übernahme. Die synthetische [Fassadenszene](tests/Pruefszene.json) stammt aus der gemeinsamen Koordination vom 21.12.2026.
 
@@ -10,7 +10,7 @@ Die führende Fassung liegt im privaten Repository [KION-OV/ansicht3d](https://g
 
 ```toml
 [dependencies]
-ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.0", features = ["nativ", "plan"] }
+ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.1", features = ["nativ", "plan"] }
 ```
 
 | Merkmal | Einsatz |

@@ -8,6 +8,27 @@ use egui::{TextureHandle, TextureOptions, Vec2};
 pub(super) fn licht(n: Punkt) -> f32 {
     (0.76 + 0.21 * n[2].abs() + 0.09 * n[0].abs() + n[2] * (0.17 * n[0] + 0.11 * n[1])) as f32
 }
+// Canvas::edges vergleicht benachbarte Normalen. Beim Abschneiden würde
+// dieselbe horizontale Fläche je nach Größe des Dreiecks 192 oder 193 liefern.
+fn normalencode(n: Punkt) -> u8 {
+    (1. + n[2].abs() * 192. + n[0].abs() * 61.).round() as u8
+}
+
+#[test]
+fn ebene_flaechen_haben_keine_innere_kante() {
+    let a = [0., 0., 3.];
+    let b = [5.36, 0., 3.];
+    let c = [5.36, 3.01, 3.];
+    let richtung = |u, v| normalencode(einheit(kreuz(minus(u, a), minus(v, a))));
+    let erste = richtung(b, c);
+    for cm in 200..=440 {
+        let d = [0., f64::from(cm) / 100., 3.];
+        assert_eq!(richtung(c, d), erste, "Hintere Kante bei {cm} cm");
+        assert_eq!(richtung(d, c), erste);
+    }
+    assert_ne!(richtung(b, [0., 0., 4.]), erste);
+}
+
 #[derive(Clone, Copy)]
 pub struct Darstellung<'a> {
     pub size: [usize; 2],
@@ -143,7 +164,7 @@ impl Bild {
                     continue;
                 }
                 let n = einheit(v);
-                let code = (1. + n[2].abs() * 192. + n[0].abs() * 61.) as u8;
+                let code = normalencode(n);
                 let rgb = if z.direktfarbe {
                     c
                 } else {
