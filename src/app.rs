@@ -719,7 +719,7 @@ impl App {
                             });
                             ui.label(
                                 RichText::new(if self.details {
-                                    "Auswahl und Astra"
+                                    "Auswahl und KI-Agent"
                                 } else {
                                     self.seite.titel()
                                 })
@@ -857,7 +857,7 @@ impl App {
                     ));
                 }
             }
-            ui.label(title("Astra", 19.));
+            ui.label(title("KI-Agent", 19.));
             ui.label(txt("Lokale Vorschau"));
         });
         let frage = if demo {
@@ -1051,7 +1051,7 @@ impl App {
         });
         if self.schmal {
             ui.add_space(10.);
-            if primary(ui, "Auswahl und Astra anzeigen").clicked() {
+            if primary(ui, "Auswahl und KI-Agenten anzeigen").clicked() {
                 self.details = true
             }
         }
