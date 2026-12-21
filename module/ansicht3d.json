@@ -1,0 +1,13 @@
+{
+  "commit": "4253c972b89ccd76da3a5f0cf3c028c6c8e0a6d7",
+  "features": [
+    "nativ",
+    "plan"
+  ],
+  "host_features": {},
+  "package": "kionov-ansicht3d",
+  "path": "module/ansicht3d",
+  "repository": "https://github.com/KION-OV/ansicht3d",
+  "sha256sums": "275712761eced905dcd520410b2ea579485da5fcf33c9c9b3275cb7137b7e90a",
+  "version": "0.2.0"
+}

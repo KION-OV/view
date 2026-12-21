@@ -1,5 +1,7 @@
 # KIONOV.view
 
+[PLAN-Modell in 3D öffnen, schneiden und messen](docs/Ansicht3D.md)
+
 **Plan- und Modellansicht** · Entwicklungsstand 0.1.0
 
 [VIEW im Browser einrichten](docs/Online.md) · Zieladresse `https://view.kionov.com/` · Persönliche Anmeldung, CDE-Ansichten und Widerruf.
