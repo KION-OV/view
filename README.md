@@ -101,8 +101,6 @@ Details zu [Importprofil und Grenzen](docs/Anbindung.md) sowie zur [gemeinsamen 
 
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 2 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 
-Der [Quellcode von KIONOV.view](https://github.com/KION-OV/view) ist öffentlich. Die [gemeinsame 3D-Engine](https://github.com/KION-OV/ansicht3d) steht unter [AGPL-3.0-only](module/ansicht3d/LICENSE). Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
-
 ## Freigegebene PLAN-Ausgaben über CDE öffnen
 
 1. Im Bereich **Modelle und Pläne** den Abschnitt **CDE · Freigegebene Ausgaben und Verweise** öffnen. Eigene Dienstadresse und persönlichen Schlüssel eintragen. Der lokale Standard ist `http://127.0.0.1:8971`. Für entfernte Dienste HTTPS verwenden. Der Client braucht curl und die persönliche Schlüsselschnittstelle des Projektdienstes.
@@ -122,3 +120,9 @@ kionov-view --a Projekt.kplan --auftrag Auftrag.json
 ```
 
 Mit `--check` prüft derselbe Aufruf die Dateien ohne Fenster. Ohne Eingabedatei bezieht sich `--check` auf das eingebaute Beispiel.
+
+## Lizenz
+
+Für den [Quellcode von KIONOV.view](https://github.com/KION-OV/view) gilt die [GNU Affero General Public License](LICENSE) ausschließlich in Version 3 (`AGPL-3.0-only`). Die [gemeinsame 3D-Engine](https://github.com/KION-OV/ansicht3d) verwendet [dieselbe Lizenz](module/ansicht3d/LICENSE).
+
+Für die mitgelieferten Schriften [Inter](assets/Inter-Lizenz.txt) und [Montserrat](assets/Montserrat-Lizenz.txt) sowie die [Lucide-Symbole](assets/Lucide-Lizenz.txt) gelten die jeweils verlinkten Lizenzen. Weitere Abhängigkeiten behalten ihre eigenen Lizenzen.
